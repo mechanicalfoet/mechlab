@@ -6,7 +6,7 @@
    the same records. No inline handlers: all clicks go through data-act.
    ===================================================================== */
 
-const APP_VERSION = '7.3.0';
+const APP_VERSION = '7.3.1';
 const CHUNK_SIZE = 300;          // rows per import request
 const AUTO_SYNC_MS = 60_000;     // refresh shared data this often while visible
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -107,9 +107,8 @@ const MODULES = {
             { section: 'Action' },
             { key: 'proposed_action', detail: true, label: 'Action to be taken · Proposed', ph: 'e.g. It is proposed that a new compatible keyboard be purchased…', type: 'textarea', max: 1500 },
             { key: 'actual_action', detail: true, label: 'Actual action taken by laboratory officer', ph: 'Only if different to the proposed action', type: 'textarea', max: 1500 },
-            { key: 'status', label: 'Repair Status', type: 'status' },
-            { section: 'Sign-off' },
-            { key: 'reported_by', detail: true, label: 'Reported by (Lab Staff)', ph: 'Full name', max: 120 },
+            { section: 'Remarks' },
+            // reported_by and the signatures are drawn by renderEdit next to the Submit button.
             { key: 'remarks', label: 'Remark (before repair)', ph: 'Optional', type: 'textarea', max: 2000 },
             { key: 'after_remarks', detail: true, label: 'Remark (after repair)', ph: 'Optional', type: 'textarea', max: 1000 },
         ],
@@ -1017,13 +1016,24 @@ function renderEdit(module, id) {
         </div>` : ''}
         <form class="group form-group ${module === 'faulty' ? 'form-grid' : ''}" data-form="item" novalidate>
             ${fields}
-            ${module === 'faulty' ? `<div class="field"><label>Signatures</label><div class="sign-grid" id="sign-grid">${signGridHtml()}</div></div>` : ''}
             <div class="field">
-                <label for="f-lab">Location / Room${item ? ' · change to transfer' : ''}</label>
+                <label for="f-lab">${module === 'faulty' ? 'Venue (room)' : 'Location / Room'}${item ? ' · change to transfer' : ''}</label>
                 <select id="f-lab" data-field="lab">${labOptions}</select>
             </div>
+            ${module === 'faulty' ? `
+            <div class="form-section">Reported by (Lab Staff)</div>
+            <div class="reporter-card">
+                <div class="field">
+                    <label for="f-reported_by">Name of technician / lab staff</label>
+                    <input type="text" id="f-reported_by" data-detail="reported_by" maxlength="120" placeholder="Full name" value="${esc(details.reported_by || '')}" autocapitalize="characters">
+                </div>
+                <div id="sign-reporter">${signBoxesHtml(['reporter'], { solo: true })}</div>
+            </div>
+            ${item ? `<div class="form-section">Verification &amp; approval</div>
+            <p class="form-hint">For the lab officer / academic staff and the Associate Dean. Signing “After repair” marks the report as repaired.</p>
+            <div class="sign-grid" id="sign-grid">${signBoxesHtml(['verify_before', 'verify_after', 'approve'])}</div>` : ''}` : ''}
             <div class="form-actions">
-                <button type="submit" class="btn-block" id="save-btn">${icon('check')} ${item ? 'Save changes' : `Add ${esc(m.short.toLowerCase())}`}</button>
+                <button type="submit" class="btn-block" id="save-btn">${icon('check')} ${item ? 'Save changes' : module === 'faulty' ? 'Submit report' : `Add ${esc(m.short.toLowerCase())}`}</button>
             </div>
         </form>
         ${item ? `<button type="button" class="btn-text-danger" data-act="delete-item">Delete this record</button>
@@ -1066,24 +1076,26 @@ function currentSignature(slot) {
     return e.sigs[slot] || null;
 }
 
-function signGridHtml() {
+// solo: the technician's own box above Submit, without the heading (the section title says it).
+function signBoxesHtml(slots, { solo = false } = {}) {
     const e = S.edit;
-    return SIGN_SLOTS.map((s, i) => {
+    return SIGN_SLOTS.filter(s => slots.includes(s.slot)).map((s, i) => {
         const sig = currentSignature(s.slot);
         const pending = e && s.slot in e.sigChanges;
-        const head = `<div class="sign-head"><span class="sign-phase">${esc(s.phase)}</span><strong>${esc(s.title)}</strong><small>${esc(s.role)}</small></div>`;
+        const cls = `sign-box${solo ? ' solo' : ''}`;
+        const head = solo ? '' : `<div class="sign-head"><span class="sign-phase">${esc(s.phase)}</span><strong>${esc(s.title)}</strong><small>${esc(s.role)}</small></div>`;
         if (e && e.sigsLoading && !pending) {
-            return `<div class="sign-box" style="--i:${i}">${head}<div class="sign-empty"><span class="sk sign-sk"></span></div></div>`;
+            return `<div class="${cls}" style="--i:${i}">${head}<div class="sign-empty"><span class="sk sign-sk"></span></div></div>`;
         }
         if (!sig) {
-            return `<div class="sign-box" style="--i:${i}">${head}
-                <button type="button" class="sign-empty" data-act="sign" data-slot="${s.slot}">${icon('pen')}<span>Add signature</span></button>
+            return `<div class="${cls}" style="--i:${i}">${head}
+                <button type="button" class="sign-empty" data-act="sign" data-slot="${s.slot}">${icon('pen')}<span>${solo ? 'Tap to sign' : 'Add signature'}</span>${solo ? '<small>Your signature goes on the report as “Reported by”</small>' : ''}</button>
                 ${pending ? '<span class="sign-note">Removed · saved when you tap Save</span>' : ''}</div>`;
         }
-        return `<div class="sign-box signed" style="--i:${i}">${head}
+        return `<div class="${cls} signed" style="--i:${i}">${head}
             <img class="sign-img" src="${esc(sig.image)}" alt="Signature of ${esc(sig.name)}">
             <div class="sign-name">${esc(sig.name)}</div>
-            <div class="sign-meta">${pending ? 'New · saved when you tap Save' : esc(fmtDateTime(sig.signed_at))}</div>
+            <div class="sign-meta">${pending ? `Signed · saved when you tap ${S.edit && S.edit.id ? 'Save' : 'Submit'}` : esc(fmtDateTime(sig.signed_at))}</div>
             <div class="sign-actions">
                 <button type="button" class="pill pill-ghost pill-sm" data-act="sign" data-slot="${s.slot}">Re-sign</button>
                 <button type="button" class="pill pill-danger pill-sm" data-act="unsign" data-slot="${s.slot}" aria-label="Remove signature">${icon('trash')}</button>
@@ -1092,8 +1104,10 @@ function signGridHtml() {
 }
 
 function refreshSignGrid() {
+    const mine = $('#sign-reporter');
+    if (mine) mine.innerHTML = signBoxesHtml(['reporter'], { solo: true });
     const grid = $('#sign-grid');
-    if (grid) grid.innerHTML = signGridHtml();
+    if (grid) grid.innerHTML = signBoxesHtml(['verify_before', 'verify_after', 'approve']);
 }
 
 // A signature pad in a bottom sheet. Resolves to { name, image } or nothing.
@@ -1366,6 +1380,29 @@ async function saveItem() {
 
     const existing = e.id ? S.items.find(i => i.id === e.id) : null;
     if (existing) data.version = existing.version;
+
+    if (e.module === 'faulty') {
+        // A new report is submitted by the technician: ask for their signature if it is missing.
+        if (!existing && !currentSignature('reporter')) {
+            const choice = await openModal(`
+                <h3>Sign the report?</h3>
+                <div class="sheet-body">The report goes out as a PDF with your signature under “Reported by (Lab Staff)”.</div>
+                <div class="sheet-actions wrap">
+                    <button class="pill pill-ghost" data-act="modal-close" data-value="skip">Submit without signing</button>
+                    <button class="pill pill-primary" data-act="modal-close" data-value="sign">${icon('pen')} Sign now</button>
+                </div>`);
+            if (!choice) return;
+            if (choice === 'sign') {
+                await signSlot('reporter');
+                if (!currentSignature('reporter')) return;
+                data.details.reported_by = $('#f-reported_by').value.trim() || data.details.reported_by;
+            }
+        }
+        // The paper form has no status box: the repair status follows the after-repair sign-off.
+        const repaired = ['verify_after', 'approve'].some(slot => currentSignature(slot));
+        const was = existing ? existing.status : 'Pending Repair';
+        data.status = repaired ? 'Repaired' : (was === 'Repaired' ? 'Pending Repair' : was);
+    }
     if (e.image !== undefined) data.image = e.image;
 
     const btn = $('#save-btn');

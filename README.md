@@ -99,10 +99,14 @@ starting with `=`, rather than a fixed value.
 
 A faulty record holds every field of the *Report on Faulty Equipment* form (TAR/FOET/LAB/01).
 
-- **Signatures**: the form has four sign-off boxes (Reported by, Verified by before repair, Verified by
-  after repair, Approved by). Each has an *Add signature* pad for drawing with a finger, mouse or pen,
-  plus the signer's name. Signatures are saved with the record when you tap Save. They are stored in the
-  `signatures` table (migration `0003`), not in the shared data download.
+- **Signatures**: the technician signs in the *Reported by (Lab Staff)* box right above **Submit report**
+  (a new report without a signature asks first). Once submitted, the report shows the other three boxes
+  (Verified by before repair, Verified by after repair, Approved by) for the lab officer / academic staff
+  and the Associate Dean. Each signature is drawn with a finger, mouse or pen, with the signer's name.
+  Signatures are saved with the record and stored in the `signatures` table (migration `0003`), not in the
+  shared data download.
+- **Repair status**: the paper form has no status box, so the form has none either. A report is
+  *Pending Repair* until someone signs *Verified by (after repair)* or *Approved by*, then *Repaired*.
 - **PDF**: saving a new faulty report makes the two-page landscape form as a PDF straight away (generated in
   the browser with jsPDF, `public/vendor/jspdf.umd.min.js`) and downloads it. Open and Share are offered too.
   An existing report gets the same PDF from **PDF** on its edit screen, or after saving changes.
