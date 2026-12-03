@@ -109,8 +109,14 @@ async function route(parts, method, request, env, user, url) {
     if (res === 'items') {
         if (id === 'bulk-delete' && method === 'POST') return bulkDelete(await readJson(request), env, user);
         if (!id && method === 'POST') return createItem(await readJson(request), env, user);
-        if (id && method === 'PUT') return updateItem(id, await readJson(request), env, user);
-        if (id && method === 'DELETE') return deleteItem(id, env, user);
+        if (id && !sub && method === 'PUT') return updateItem(id, await readJson(request), env, user);
+        if (id && sub === 'signatures') {
+            const slot = parts[3];
+            if (!slot && method === 'GET') return getSignatures(id, env);
+            if (slot && method === 'PUT') return putSignature(id, slot, await readJson(request), env, user);
+            if (slot && method === 'DELETE') return deleteSignature(id, slot, env, user);
+        }
+        if (id && !sub && method === 'DELETE') return deleteItem(id, env, user);
     }
 
     if (res === 'images' && id && (sub === 'thumb' || sub === 'full') && method === 'GET') {
@@ -305,6 +311,56 @@ function cleanImage(img) {
     return { full: img.full, thumb: img.thumb };
 }
 
+/* ---------------- Signatures (faulty report sign-off boxes) ---------------- */
+
+const SIGN_SLOTS = {
+    reporter: 'Reported by (Lab Staff)',
+    verify_before: 'Verified by before repair (Lab Officer / Academic Staff)',
+    verify_after: 'Verified by after repair (Lab Officer / Academic Staff)',
+    approve: 'Approved by (Associate Dean)',
+};
+const SIGNATURE_RE = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/;
+const MAX_SIGNATURE = 150_000;
+
+async function getSignatures(id, env) {
+    const { results } = await env.DB.prepare(
+        'SELECT slot, name, image, signed_at, signed_by FROM signatures WHERE item_id = ?').bind(id).all();
+    return json({ signatures: results });
+}
+
+async function signableItem(id, slot, env) {
+    if (!SIGN_SLOTS[slot]) throw new HttpError(400, 'Unknown signature box.');
+    const item = await getItem(env, id);
+    if (!item) throw new HttpError(404, 'This record no longer exists. It may have been deleted by someone else.');
+    if (item.module !== 'faulty') throw new HttpError(400, 'Only faulty reports can be signed.');
+    return item;
+}
+
+async function putSignature(id, slot, body, env, user) {
+    const item = await signableItem(id, slot, env);
+    const image = String(body.image || '');
+    if (image.length > MAX_SIGNATURE) throw new HttpError(413, 'Signature is too large.');
+    if (!SIGNATURE_RE.test(image)) throw new HttpError(400, 'Invalid signature image.');
+    const name = String(body.name || '').trim().slice(0, 120);
+    if (!name) throw new HttpError(400, 'Enter the name of the person signing.');
+    const ts = nowIso();
+    await env.DB.batch([
+        env.DB.prepare(`INSERT OR REPLACE INTO signatures (item_id, slot, name, image, signed_at, signed_by)
+                        VALUES (?, ?, ?, ?, ?, ?)`).bind(id, slot, name, image, ts, user.n),
+        logStmt(env, user, item.lab, MODULES.faulty.category, 'SIGNED', `${name} signed "${SIGN_SLOTS[slot]}" on ${describe(item)}`),
+    ]);
+    return json({ signature: { slot, name, image, signed_at: ts, signed_by: user.n } });
+}
+
+async function deleteSignature(id, slot, env, user) {
+    const item = await signableItem(id, slot, env);
+    const res = await env.DB.prepare('DELETE FROM signatures WHERE item_id = ? AND slot = ?').bind(id, slot).run();
+    if (res.meta.changes) {
+        await logStmt(env, user, item.lab, MODULES.faulty.category, 'UPDATED', `Removed signature "${SIGN_SLOTS[slot]}" on ${describe(item)}`).run();
+    }
+    return json({ ok: true });
+}
+
 /* ---------------- Logs ---------------- */
 
 function logStmt(env, user, lab, category, action, details) {
@@ -337,6 +393,7 @@ async function deleteLab(code, env, user) {
     const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM items WHERE lab = ?').bind(code).first('n');
     await env.DB.batch([
         env.DB.prepare('DELETE FROM images WHERE item_id IN (SELECT id FROM items WHERE lab = ?)').bind(code),
+        env.DB.prepare('DELETE FROM signatures WHERE item_id IN (SELECT id FROM items WHERE lab = ?)').bind(code),
         env.DB.prepare('DELETE FROM items WHERE lab = ?').bind(code),
         env.DB.prepare('DELETE FROM labs WHERE code = ?').bind(code),
         logStmt(env, user, code, 'Location', 'DELETED', `Deleted lab profile: ${code} (${count} record(s) removed)`),
@@ -430,6 +487,7 @@ async function deleteItem(id, env, user) {
     if (!existing) throw new HttpError(404, 'This record no longer exists.');
     await env.DB.batch([
         env.DB.prepare('DELETE FROM images WHERE item_id = ?').bind(id),
+        env.DB.prepare('DELETE FROM signatures WHERE item_id = ?').bind(id),
         env.DB.prepare('DELETE FROM items WHERE id = ?').bind(id),
         logStmt(env, user, existing.lab, MODULES[existing.module].category, 'DELETED', `Deleted ${describe(existing)}`),
     ]);
@@ -448,6 +506,7 @@ async function bulkDelete(body, env, user) {
 
     await env.DB.batch([
         env.DB.prepare('DELETE FROM images WHERE item_id IN (SELECT value FROM json_each(?))').bind(idsJson),
+        env.DB.prepare('DELETE FROM signatures WHERE item_id IN (SELECT value FROM json_each(?))').bind(idsJson),
         env.DB.prepare('DELETE FROM items WHERE id IN (SELECT value FROM json_each(?))').bind(idsJson),
         ...results.map(r => logStmt(env, user, r.lab, MODULES[r.module].category, 'BULK_DELETE', `Deleted ${r.n} selected item(s)`)),
     ]);
@@ -478,6 +537,7 @@ async function importRows(body, env, user) {
         requireAdmin(user);
         stmts.push(
             env.DB.prepare('DELETE FROM images'),
+            env.DB.prepare('DELETE FROM signatures'),
             env.DB.prepare('DELETE FROM items'),
             env.DB.prepare('DELETE FROM labs'),
             logStmt(env, user, 'SYSTEM', 'Import File', 'CLEARED', 'Cleared all lab data before importing a new file'),

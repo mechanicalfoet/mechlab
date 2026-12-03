@@ -6,7 +6,7 @@
    the same records. No inline handlers: all clicks go through data-act.
    ===================================================================== */
 
-const APP_VERSION = '7.2.0';
+const APP_VERSION = '7.3.0';
 const CHUNK_SIZE = 300;          // rows per import request
 const AUTO_SYNC_MS = 60_000;     // refresh shared data this often while visible
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -31,6 +31,9 @@ const ICON_PATHS = {
     replace: '<path d="M4 12a8 8 0 0 1 13.7-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.7L4 15.5"/><path d="M4 20v-4.5h4.5"/>',
     download: '<path d="M12 4v11.5"/><path d="M7.5 11L12 15.5l4.5-4.5"/><path d="M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15"/>',
     print: '<path d="M7 9V3.5h10V9"/><rect x="3.5" y="9" width="17" height="8" rx="2"/><path d="M7 14h10v6.5H7z"/>',
+    pen: '<path d="M3 17.5c2.5-3 4.2-4.4 5.2-4s-.6 3.2.6 3.6 3-2.6 4.3-2.2.4 2.4 1.6 2.6 2.4-1 3.3-1.8"/><path d="M15.5 4.5l3 3L11 15l-3.6.6.6-3.6z"/>',
+    share: '<path d="M12 3.5v11"/><path d="M8 7.5l4-4 4 4"/><path d="M5 12v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12"/>',
+    open: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/>',
     history: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/>',
     logout: '<path d="M14.5 4H18a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 18 20h-3.5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/>',
     pin: '<path d="M12 21s6.5-5.8 6.5-11A6.5 6.5 0 0 0 5.5 10c0 5.2 6.5 11 6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
@@ -157,7 +160,7 @@ const STATUS_BADGE = {
 };
 const ACTION_COLOR = {
     ADDED: 'green', UPDATED: 'blue', DELETED: 'red', BULK_DELETE: 'red', TRANSFERRED: 'purple',
-    IMPORTED: 'blue', CLEARED: 'red',
+    IMPORTED: 'blue', CLEARED: 'red', SIGNED: 'green',
 };
 
 const INVALID_LAB_WORDS = [
@@ -413,7 +416,9 @@ function onEnterView() {
     }
     if (v.screen === 'EDIT') {
         // Fresh state on every visit, so an image picked for one item never leaks into another.
-        S.edit = { module: v.module, id: v.id || null, image: undefined, dirty: false };
+        // sigs: signatures saved on the server; sigChanges: slot -> {name, image} to add, or null to remove, on Save.
+        S.edit = { module: v.module, id: v.id || null, image: undefined, dirty: false, sigs: {}, sigChanges: {}, sigsLoading: false };
+        if (v.module === 'faulty' && v.id) loadSignatures(v.id);
     } else {
         S.edit = null;
     }
@@ -1007,11 +1012,12 @@ function renderEdit(module, id) {
         <div class="photo-card accent-${m.accent}" id="photo-card">${photoInner(item)}</div>
         ${item && module === 'faulty' ? `<div class="report-cta">
             <span class="row-icon accent-orange">${icon('print')}</span>
-            <span class="grow"><strong>Report on Faulty Equipment</strong><small>TAR/FOET/LAB/01 form, filled from this record</small></span>
-            <button type="button" class="pill pill-tinted pill-sm" data-act="faulty-form" data-id="${esc(item.id)}">Print / PDF</button>
+            <span class="grow"><strong>Report on Faulty Equipment</strong><small>TAR/FOET/LAB/01 form as PDF, filled from this record</small></span>
+            <button type="button" class="pill pill-tinted pill-sm" data-act="faulty-pdf" data-id="${esc(item.id)}">${icon('download')} PDF</button>
         </div>` : ''}
         <form class="group form-group ${module === 'faulty' ? 'form-grid' : ''}" data-form="item" novalidate>
             ${fields}
+            ${module === 'faulty' ? `<div class="field"><label>Signatures</label><div class="sign-grid" id="sign-grid">${signGridHtml()}</div></div>` : ''}
             <div class="field">
                 <label for="f-lab">Location / Room${item ? ' · change to transfer' : ''}</label>
                 <select id="f-lab" data-field="lab">${labOptions}</select>
@@ -1022,6 +1028,226 @@ function renderEdit(module, id) {
         </form>
         ${item ? `<button type="button" class="btn-text-danger" data-act="delete-item">Delete this record</button>
                   <p class="meta-line">Last updated ${esc(fmtDateTime(item.updated_at))}${item.updated_by ? ' by ' + esc(item.updated_by) : ''}</p>` : ''}`;
+}
+
+/* ---------- Signatures on a faulty report ---------- */
+
+// The four sign-off boxes of the form, in the order they appear on page 2.
+const SIGN_SLOTS = [
+    { slot: 'reporter', title: 'Reported by', role: 'Lab Staff', phase: 'Before repair' },
+    { slot: 'verify_before', title: 'Verified by', role: 'Lab Officer / Academic Staff', phase: 'Before repair' },
+    { slot: 'verify_after', title: 'Verified by', role: 'Lab Officer / Academic Staff', phase: 'After repair' },
+    { slot: 'approve', title: 'Approved by', role: 'Associate Dean', phase: 'After repair' },
+];
+
+async function fetchSignatures(id) {
+    const { signatures } = await api('GET', `/api/items/${encodeURIComponent(id)}/signatures`);
+    return Object.fromEntries(signatures.map(s => [s.slot, s]));
+}
+
+async function loadSignatures(id) {
+    const e = S.edit;
+    e.sigsLoading = true;
+    refreshSignGrid();
+    try {
+        const sigs = await fetchSignatures(id);
+        if (S.edit === e) e.sigs = sigs;
+    } catch (err) {
+        if (S.edit === e) toast(`Could not load signatures: ${err.message}`, 'error');
+    }
+    if (S.edit === e) { e.sigsLoading = false; refreshSignGrid(); }
+}
+
+// What a box shows: an unsaved change if there is one, otherwise what the server holds.
+function currentSignature(slot) {
+    const e = S.edit;
+    if (!e) return null;
+    if (slot in e.sigChanges) return e.sigChanges[slot];
+    return e.sigs[slot] || null;
+}
+
+function signGridHtml() {
+    const e = S.edit;
+    return SIGN_SLOTS.map((s, i) => {
+        const sig = currentSignature(s.slot);
+        const pending = e && s.slot in e.sigChanges;
+        const head = `<div class="sign-head"><span class="sign-phase">${esc(s.phase)}</span><strong>${esc(s.title)}</strong><small>${esc(s.role)}</small></div>`;
+        if (e && e.sigsLoading && !pending) {
+            return `<div class="sign-box" style="--i:${i}">${head}<div class="sign-empty"><span class="sk sign-sk"></span></div></div>`;
+        }
+        if (!sig) {
+            return `<div class="sign-box" style="--i:${i}">${head}
+                <button type="button" class="sign-empty" data-act="sign" data-slot="${s.slot}">${icon('pen')}<span>Add signature</span></button>
+                ${pending ? '<span class="sign-note">Removed · saved when you tap Save</span>' : ''}</div>`;
+        }
+        return `<div class="sign-box signed" style="--i:${i}">${head}
+            <img class="sign-img" src="${esc(sig.image)}" alt="Signature of ${esc(sig.name)}">
+            <div class="sign-name">${esc(sig.name)}</div>
+            <div class="sign-meta">${pending ? 'New · saved when you tap Save' : esc(fmtDateTime(sig.signed_at))}</div>
+            <div class="sign-actions">
+                <button type="button" class="pill pill-ghost pill-sm" data-act="sign" data-slot="${s.slot}">Re-sign</button>
+                <button type="button" class="pill pill-danger pill-sm" data-act="unsign" data-slot="${s.slot}" aria-label="Remove signature">${icon('trash')}</button>
+            </div></div>`;
+    }).join('');
+}
+
+function refreshSignGrid() {
+    const grid = $('#sign-grid');
+    if (grid) grid.innerHTML = signGridHtml();
+}
+
+// A signature pad in a bottom sheet. Resolves to { name, image } or nothing.
+async function openSignaturePad(slot) {
+    const s = SIGN_SLOTS.find(x => x.slot === slot);
+    const current = currentSignature(slot);
+    const defaultName = current ? current.name
+        : slot === 'reporter' ? (($('#f-reported_by') || {}).value || (S.me && S.me.name) || '') : '';
+    const result = await openModal(`
+        <h3>Sign: ${esc(s.title)}</h3>
+        <div class="sheet-body">${esc(s.role)} · ${esc(s.phase.toLowerCase())}</div>
+        <form data-form="sign" novalidate>
+            <div class="field">
+                <label for="sign-name">Name</label>
+                <input type="text" id="sign-name" maxlength="120" autocomplete="name" value="${esc(defaultName)}" placeholder="Full name of the person signing" autocapitalize="characters">
+            </div>
+            <div class="sign-pad-wrap">
+                <canvas id="sign-pad" aria-label="Signature pad: draw your signature"></canvas>
+                <span class="sign-pad-hint" id="sign-hint">Sign here</span>
+                <span class="sign-pad-line" aria-hidden="true"></span>
+                <button type="button" class="pill pill-ghost pill-sm sign-clear" id="sign-clear">Clear</button>
+            </div>
+            <div class="sheet-actions">
+                <button type="button" class="pill pill-ghost" data-act="modal-close" data-value="">Cancel</button>
+                <button type="submit" class="pill pill-primary">${icon('check')} Apply signature</button>
+            </div>
+        </form>`, { onOpen: root => setupSignaturePad($('#sign-pad', root)) });
+    return result && typeof result === 'object' ? result : null;
+}
+
+let signPad = null;
+
+function setupSignaturePad(canvas) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const ctx = canvas.getContext('2d');
+    const state = { canvas, drawn: false, drawing: false, last: null, minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    signPad = state;
+    const size = () => {
+        const r = canvas.getBoundingClientRect();
+        canvas.width = Math.round(r.width * dpr);
+        canvas.height = Math.round(r.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#10235f'; // blue-black ink
+    };
+    // The sheet animates in; size once it has its final width.
+    requestAnimationFrame(size);
+    const point = ev => {
+        const r = canvas.getBoundingClientRect();
+        return { x: ev.clientX - r.left, y: ev.clientY - r.top, p: ev.pressure > 0 && ev.pointerType === 'pen' ? ev.pressure : 0.5 };
+    };
+    const grow = pt => {
+        state.minX = Math.min(state.minX, pt.x); state.minY = Math.min(state.minY, pt.y);
+        state.maxX = Math.max(state.maxX, pt.x); state.maxY = Math.max(state.maxY, pt.y);
+    };
+    canvas.addEventListener('pointerdown', ev => {
+        ev.preventDefault();
+        if (!state.drawn) size(); // the sheet may still have been animating when first sized
+        canvas.setPointerCapture(ev.pointerId);
+        state.drawing = true;
+        state.last = point(ev);
+        grow(state.last);
+        ctx.beginPath();
+        ctx.arc(state.last.x, state.last.y, 1.2, 0, Math.PI * 2);
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fill();
+        if (!state.drawn) { state.drawn = true; $('#sign-hint').classList.add('hidden'); }
+    });
+    canvas.addEventListener('pointermove', ev => {
+        if (!state.drawing) return;
+        const events = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [ev];
+        for (const e2 of events) {
+            const pt = point(e2);
+            const mid = { x: (state.last.x + pt.x) / 2, y: (state.last.y + pt.y) / 2 };
+            ctx.lineWidth = 1.4 + pt.p * 2.2;
+            ctx.beginPath();
+            ctx.moveTo(state.last.mid ? state.last.mid.x : state.last.x, state.last.mid ? state.last.mid.y : state.last.y);
+            ctx.quadraticCurveTo(state.last.x, state.last.y, mid.x, mid.y);
+            ctx.stroke();
+            pt.mid = mid;
+            state.last = pt;
+            grow(pt);
+        }
+    });
+    const end = () => { state.drawing = false; state.last = null; };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+    $('#sign-clear').addEventListener('click', () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        Object.assign(state, { drawn: false, minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity });
+        $('#sign-hint').classList.remove('hidden');
+    });
+}
+
+// Crops the drawing to its ink (plus a margin) and returns a transparent PNG, at most 600 px wide.
+function signaturePadImage() {
+    const st = signPad;
+    if (!st || !st.drawn) return null;
+    const dpr = st.canvas.width / st.canvas.getBoundingClientRect().width;
+    const pad = 8;
+    const x = Math.max(0, (st.minX - pad) * dpr), y = Math.max(0, (st.minY - pad) * dpr);
+    const w = Math.min(st.canvas.width - x, (st.maxX - st.minX + pad * 2) * dpr);
+    const h = Math.min(st.canvas.height - y, (st.maxY - st.minY + pad * 2) * dpr);
+    const scale = Math.min(1, 600 / w, 240 / h);
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(w * scale));
+    out.height = Math.max(1, Math.round(h * scale));
+    out.getContext('2d').drawImage(st.canvas, x, y, w, h, 0, 0, out.width, out.height);
+    return out.toDataURL('image/png');
+}
+
+function submitSignature() {
+    const name = $('#sign-name').value.trim();
+    if (!name) { toast('Enter the name of the person signing.', 'error'); $('#sign-name').focus(); return; }
+    const image = signaturePadImage();
+    if (!image) { toast('Draw the signature in the box first.', 'error'); return; }
+    closeModal({ name, image, signed_at: new Date().toISOString() });
+}
+
+async function signSlot(slot) {
+    if (!S.edit) return;
+    const sig = await openSignaturePad(slot);
+    if (!sig || !S.edit) return;
+    S.edit.sigChanges[slot] = sig;
+    S.edit.dirty = true;
+    if (slot === 'reporter' && $('#f-reported_by') && !$('#f-reported_by').value.trim()) $('#f-reported_by').value = sig.name;
+    refreshSignGrid();
+}
+
+async function unsignSlot(slot) {
+    if (!S.edit) return;
+    const saved = !!S.edit.sigs[slot];
+    if (saved && !await confirmDialog('Remove signature?', 'It is removed when you tap Save.', { okLabel: 'Remove', danger: true })) return;
+    if (saved) S.edit.sigChanges[slot] = null;
+    else delete S.edit.sigChanges[slot];
+    S.edit.dirty = true;
+    refreshSignGrid();
+}
+
+// Sends signature changes after the record itself is saved. Returns the number that failed.
+async function saveSignatureChanges(itemId, changes) {
+    let failed = 0;
+    for (const [slot, sig] of Object.entries(changes)) {
+        try {
+            const path = `/api/items/${encodeURIComponent(itemId)}/signatures/${slot}`;
+            if (sig) await api('PUT', path, { name: sig.name, image: sig.image });
+            else await api('DELETE', path, {});
+        } catch (err) {
+            failed++;
+            toast(`Signature not saved: ${err.message}`, 'error');
+        }
+    }
+    return failed;
 }
 
 function currentImageUrl(item) {
@@ -1153,11 +1379,17 @@ async function saveItem() {
         const idx = S.items.findIndex(i => i.id === item.id);
         if (idx >= 0) S.items[idx] = item; else S.items.push(item);
         saveSnapshot();
+        if (item.module === 'faulty' && Object.keys(e.sigChanges).length) {
+            btn.textContent = 'Saving signatures…';
+            await saveSignatureChanges(item.id, e.sigChanges);
+            e.sigChanges = {};
+        }
         if (existing && existing.lab !== item.lab) toast(`Transferred to ${item.lab}.`, 'success');
         else toast(existing ? 'Changes saved.' : 'Added.', 'success');
         if (item.module === 'faulty' && S.stack.length > 1) {
-            // popstate closes open sheets, so offer the form once the back navigation has happened.
-            window.addEventListener('popstate', () => setTimeout(() => offerFaultyForm(item), 350), { once: true });
+            // popstate closes open sheets, so produce the PDF once the back navigation has happened.
+            // A new report downloads its PDF straight away; an edited one offers it.
+            window.addEventListener('popstate', () => setTimeout(() => faultyPdfReady(item.id, { download: !existing }), 350), { once: true });
         }
         back();
     } catch (err) {
@@ -2321,105 +2553,255 @@ function fmtTime12(hm) {
     return `${h % 12 || 12}:${m[2]}${h < 12 ? 'am' : 'pm'}`;
 }
 
-// "Report on Faulty Equipment" (TAR/FOET/LAB/01 REV: 01), two landscape A4 pages, filled from a faulty record.
-function faultyFormHtml(item) {
-    const d = itemDetails(item);
-    const t = v => esc(v || '').replace(/\n/g, '<br>');
-    const incident = [fmtDmy(d.incident_date), d.incident_time ? `(${fmtTime12(d.incident_time)})` : ''].filter(Boolean).join(' ');
-    const urgencyBoxes = URGENCY_LEVELS.map(u => `<td class="${d.urgency === u.value ? 'ticked' : ''}"></td>`).join('');
-    const urgencyLabels = URGENCY_LEVELS.map(u => `<td>${esc(u.value)}<br>(${esc(u.hint.replace(/\s/g, ''))})</td>`).join('');
-    const code = '<div class="ff-code">TAR/FOET/LAB/01 REV: 01<br>EFFECTIVE DATE: 1 JANUARY 2023</div>';
-    return `
-    <section class="ff-page">
-        ${code}
-        <div class="ff-title">
-            <b>TUNKU ABDUL RAHMAN UNIVERSITY OF MANAGEMENT AND TECHNOLOGY</b><br>
-            <b>FACULTY OF ENGINEERING AND TECHNOLOGY</b><br>
-            <b><u>Report on Faulty Equipment</u></b>
-        </div>
-        <table class="ff-head">
-            <colgroup><col style="width:29%"><col style="width:47%"><col style="width:11%"><col style="width:13%"></colgroup>
-            <tr><td>NAME OF LABORATORY/WORKSHOP/CENTRE:</td><td class="v">${t(d.lab_name)}</td><td>DATE:</td><td class="v">${fmtDmy(item.reported_date)}</td></tr>
-            <tr><td>VENUE:</td><td class="v">${t(item.lab)}</td><td>REF NO:<br><i>(for Lab use only)</i></td><td class="v">${t(d.ref_no)}</td></tr>
-        </table>
-        <table class="ff-main">
-            <colgroup><col style="width:18%"><col style="width:32%"><col style="width:50%"></colgroup>
-            <tr>
-                <td colspan="2" class="ff-equip">
-                    <b>Details Description on Faulty Equipment: -</b>
-                    <div class="ff-line">Name of Equipment: <span class="v">${t(item.name)}</span></div>
-                    <div class="ff-line ff-gap">Equipment Serial No / Stock code: <span class="v">${t(item.code)}</span></div>
-                </td>
-                <td class="ff-action">
-                    <b>Action to be taken: -</b><br>
-                    <b>Proposed:</b> <span class="ff-small">(by lab officer upon investigation, with assistance from academic staff if necessary)<br>
-                    (for urgent cases, lab officer to escalate to AD or FOET for immediate short-term action)</span>
-                    <div class="v ff-text">${t(d.proposed_action)}</div>
-                    <div class="ff-note">*** attached with requisition and repair quotation for external service purpose</div>
-                </td>
-            </tr>
-            <tr>
-                <td class="ff-label"><b>Date and Time of Incident:</b></td>
-                <td class="v">${esc(incident)}</td>
-                <td rowspan="2" class="ff-actual">
-                    <b>Actual action taken by laboratory officer:</b><br><span class="ff-small">(if different to proposed action)</span>
-                    <div class="v ff-text">${t(d.actual_action)}</div>
-                </td>
-            </tr>
-            <tr>
-                <td colspan="2" class="ff-desc">
-                    <b>Description: -</b>
-                    <div class="v ff-text">${t(item.problem)}</div>
-                    <div class="ff-urgency">
-                        Urgency Level:
-                        <table><tr class="boxes">${urgencyBoxes}</tr><tr class="labels">${urgencyLabels}</tr></table>
-                    </div>
-                </td>
-            </tr>
-        </table>
-        <table class="ff-sign">
-            <tr><th colspan="2">Before Repair</th><th colspan="2">After Repair</th></tr>
-            <tr><td>Reported by</td><td><b>Verified by</b></td><td><b>Verified by</b></td><td><b>Approved by</b></td></tr>
-            <tr class="blank"><td></td><td></td><td></td><td></td></tr>
-        </table>
-    </section>
-    <section class="ff-page">
-        ${code}
-        <table class="ff-sign2">
-            <tr class="names">
-                <td>Name &amp; Signature:<br><small>(Lab Staff)</small><div class="ff-signer">${t(d.reported_by)}</div><div class="ff-date">Date: ${fmtDmy(item.reported_date)}</div></td>
-                <td>Name &amp; Signature:<br><small>(Lab Officer / Academic Staff)</small><div class="ff-signer"></div><div class="ff-date">Date:</div></td>
-                <td>Name &amp; Signature:<br><small>(Lab Officer / Academic Staff)</small><div class="ff-signer"></div><div class="ff-date">Date:</div></td>
-                <td>Name &amp; Signature:<br><small>(Associate Dean)</small><div class="ff-signer"></div><div class="ff-date">Date:</div></td>
-            </tr>
-            <tr class="remarks">
-                <td colspan="2">Remark:<div class="v ff-text">${t(item.remarks)}</div></td>
-                <td colspan="2">Remark:<div class="v ff-text">${t(d.after_remarks)}</div><div class="ff-attach">***Attached with verification report if applicable***</div></td>
-            </tr>
-        </table>
-    </section>`;
+/* ---------- Faulty report PDF (TAR/FOET/LAB/01 REV: 01) ----------
+   Drawn with jsPDF as two landscape A4 pages that follow the paper form, filled from the record. */
+
+let jsPdfLoading = null;
+
+// jsPDF is 400 KB, so it loads the first time a PDF is made.
+function loadJsPdf() {
+    if (window.jspdf) return Promise.resolve(window.jspdf);
+    if (!jsPdfLoading) {
+        jsPdfLoading = new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = '/vendor/jspdf.umd.min.js';
+            s.onload = () => (window.jspdf ? resolve(window.jspdf) : reject(new Error('The PDF library did not start.')));
+            s.onerror = () => { jsPdfLoading = null; reject(new Error('Could not load the PDF library. Check your connection.')); };
+            document.head.appendChild(s);
+        });
+    }
+    return jsPdfLoading;
 }
 
-function printFaultyForm(id) {
+function imageSize(src) {
+    return new Promise(resolve => {
+        const img = new Image();
+        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => resolve(null);
+        img.src = src;
+    });
+}
+
+function isoToDmy(iso) {
+    const d = iso ? new Date(iso) : null;
+    return d && !isNaN(d) ? `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}` : '';
+}
+
+async function buildFaultyPdf(item, sigs = {}) {
+    const { jsPDF } = await loadJsPdf();
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
+    const d = itemDetails(item);
+    const L = 12, R = 285, W = R - L, MID = 148.5;
+    const PT = 0.3528; // mm per point
+
+    const font = (size, style = 'normal') => { doc.setFont('helvetica', style); doc.setFontSize(size); };
+    const text = (str, x, y, { size = 8.5, style = 'normal', align = 'left' } = {}) => {
+        font(size, style);
+        doc.text(String(str), x, y, { align });
+    };
+    // Wrapped text from the top of a box; cut short with "..." when it does not fit.
+    const para = (str, x, y, w, maxH, { size = 8.5, style = 'normal' } = {}) => {
+        if (!str) return;
+        font(size, style);
+        const lh = size * PT * 1.25;
+        let lines = [];
+        for (const part of String(str).split(/\r?\n/)) lines.push(...doc.splitTextToSize(part, w));
+        const max = Math.max(1, Math.floor(maxH / lh));
+        if (lines.length > max) {
+            lines = lines.slice(0, max);
+            lines[max - 1] = lines[max - 1].replace(/\s*\S{0,3}$/, '') + '...';
+        }
+        doc.text(lines, x, y + size * PT * 0.85, { lineHeightFactor: 1.25 });
+    };
+    const box = (x, y, w, h, { fill = false, lw = 0.2 } = {}) => {
+        doc.setLineWidth(lw);
+        if (fill) { doc.setFillColor(236, 236, 236); doc.rect(x, y, w, h, 'FD'); } else doc.rect(x, y, w, h);
+    };
+    const line = (x1, y1, x2, y2, lw = 0.2) => { doc.setLineWidth(lw); doc.line(x1, y1, x2, y2); };
+    const formCode = () => {
+        text('TAR/FOET/LAB/01 REV: 01', R, 8.5, { size: 6.5, align: 'right' });
+        text('EFFECTIVE DATE: 1 JANUARY 2023', R, 11, { size: 6.5, align: 'right' });
+    };
+    doc.setDrawColor(0);
+    doc.setTextColor(0);
+
+    /* ----- Page 1 ----- */
+    formCode();
+    text('TUNKU ABDUL RAHMAN UNIVERSITY OF MANAGEMENT AND TECHNOLOGY', MID, 16, { size: 8.5, style: 'bold', align: 'center' });
+    text('FACULTY OF ENGINEERING AND TECHNOLOGY', MID, 19.8, { size: 8.5, style: 'bold', align: 'center' });
+    text('Report on Faulty Equipment', MID, 23.6, { size: 8.5, style: 'bold', align: 'center' });
+    font(8.5, 'bold');
+    const tw = doc.getTextWidth('Report on Faulty Equipment');
+    line(MID - tw / 2, 24.3, MID + tw / 2, 24.3, 0.25);
+
+    // Laboratory / venue header
+    const c1 = W * 0.29, c2 = W * 0.47, c3 = W * 0.11, c4 = W - c1 - c2 - c3;
+    const x2 = L + c1, x3 = x2 + c2, x4 = x3 + c3;
+    let y = 26;
+    for (const [h, cells] of [[7, 1], [9, 2]]) {
+        box(L, y, c1, h, { fill: true }); box(x2, y, c2, h, { fill: true });
+        box(x3, y, c3, h, { fill: true }); box(x4, y, c4, h, { fill: true });
+        if (cells === 1) {
+            text('NAME OF LABORATORY/WORKSHOP/CENTRE:', L + 1.5, y + 4.6, { size: 8 });
+            para(d.lab_name, x2 + 1.5, y + 1.6, c2 - 3, 5);
+            text('DATE:', x3 + 1.5, y + 4.6, { size: 8 });
+            text(fmtDmy(item.reported_date), x4 + 1.5, y + 4.6);
+        } else {
+            text('VENUE:', L + 1.5, y + 4.3, { size: 8 });
+            para(item.lab, x2 + 1.5, y + 1.4, c2 - 3, 7);
+            text('REF NO:', x3 + 1.5, y + 3.8, { size: 8 });
+            text('(for Lab use only)', x3 + 1.5, y + 7.4, { size: 7, style: 'italic' });
+            para(d.ref_no, x4 + 1.5, y + 1.4, c4 - 3, 7);
+        }
+        y += h;
+    }
+
+    // Main body: equipment / description on the left, actions on the right
+    const top = 44, half = W / 2, xr = L + half;
+    const r1 = 38, r2 = 8, r3 = 80, bottom = top + r1 + r2 + r3;
+    box(L, top, half, r1); box(xr, top, half, r1);
+    box(L, top + r1, 49, r2); box(L + 49, top + r1, half - 49, r2);
+    box(L, top + r1 + r2, half, r3); box(xr, top + r1, half, r2 + r3);
+    box(L, top, W, bottom - top, { lw: 0.45 });
+
+    text('Details Description on Faulty Equipment: -', L + 1.5, top + 4, { style: 'bold' });
+    text('Name of Equipment:', L + 1.5, top + 8.5);
+    font(8.5); let lw = doc.getTextWidth('Name of Equipment:') + 3;
+    para(item.name, L + 1.5 + lw, top + 5.6, half - lw - 4, 12);
+    text('Equipment Serial No / Stock code:', L + 1.5, top + 23);
+    font(8.5); lw = doc.getTextWidth('Equipment Serial No / Stock code:') + 3;
+    para(item.code, L + 1.5 + lw, top + 20.1, half - lw - 4, 12);
+
+    text('Action to be taken: -', xr + 1.5, top + 4, { style: 'bold' });
+    text('Proposed:', xr + 1.5, top + 8, { style: 'bold' });
+    font(8.5, 'bold'); lw = doc.getTextWidth('Proposed:') + 1.2;
+    text('(by lab officer upon investigation, with assistance from academic staff if necessary)', xr + 1.5 + lw, top + 8, { size: 5.8 });
+    text('(for urgent cases, lab officer to escalate to AD or FOET for immediate short-term action)', xr + 1.5, top + 11.2, { size: 5.8 });
+    para(d.proposed_action, xr + 4, top + 12.6, half - 8, 18);
+    text('*** attached with requisition and repair quotation for external service purpose', xr + 1.5, top + r1 - 2.5, { size: 6.2 });
+
+    text('Date and Time of Incident:', L + 1.5, top + r1 + 5.3, { style: 'bold' });
+    const incident = [fmtDmy(d.incident_date), d.incident_time ? `(${fmtTime12(d.incident_time)})` : ''].filter(Boolean).join(' ');
+    text(incident, L + 51, top + r1 + 5.3);
+
+    text('Actual action taken by laboratory officer:', xr + 1.5, top + r1 + 4, { style: 'bold' });
+    text('(if different to proposed action)', xr + 1.5, top + r1 + 7, { size: 5.8 });
+    para(d.actual_action, xr + 4, top + r1 + 9, half - 8, r2 + r3 - 12);
+
+    const descTop = top + r1 + r2;
+    text('Description: -', L + 1.5, descTop + 4, { style: 'bold' });
+    para(item.problem, L + 4, descTop + 5.6, half - 8, 44);
+
+    const uTop = bottom - 24;
+    text('Urgency Level:', L + 3, uTop - 1.5);
+    URGENCY_LEVELS.forEach((u, i) => {
+        const bx = L + 3 + i * 30;
+        box(bx, uTop, 30, 5.5, { lw: 0.6 });
+        if (d.urgency === u.value) line(bx + 3, uTop + 5, bx + 27, uTop + 0.8, 0.3);
+        text(u.value, bx + 15, uTop + 9, { align: 'center' });
+        text(`(${u.hint.replace(/\s/g, '')})`, bx + 15, uTop + 12.6, { align: 'center' });
+    });
+
+    // Before / after repair strip
+    const sTop = bottom + 4, sw = W / 4;
+    box(L, sTop, sw * 2, 5); box(L + sw * 2, sTop, sw * 2, 5);
+    text('Before Repair', L + sw, sTop + 3.6, { size: 8, style: 'bold', align: 'center' });
+    text('After Repair', L + sw * 3, sTop + 3.6, { size: 8, style: 'bold', align: 'center' });
+    ['Reported by', 'Verified by', 'Verified by', 'Approved by'].forEach((t, i) => {
+        box(L + sw * i, sTop + 5, sw, 5); box(L + sw * i, sTop + 10, sw, 11);
+        text(t, L + sw * i + sw / 2, sTop + 8.6, { size: 8, style: i ? 'bold' : 'normal', align: 'center' });
+    });
+
+    /* ----- Page 2: names, signatures, remarks ----- */
+    doc.addPage('a4', 'landscape');
+    formCode();
+    const pTop = 13, nameH = 36, remH = 24;
+    const sizes = await Promise.all(SIGN_SLOTS.map(s => (sigs[s.slot] ? imageSize(sigs[s.slot].image) : null)));
+    SIGN_SLOTS.forEach((s, i) => {
+        const x = L + sw * i, sig = sigs[s.slot];
+        box(x, pTop, sw, nameH);
+        text('Name & Signature:', x + 1.5, pTop + 4, { size: 8.5 });
+        text(`(${s.role})`, x + 1.5, pTop + 7.4, { size: 6.5 });
+        if (sig && sizes[i]) {
+            const maxW = sw - 14, maxH = 15;
+            const k = Math.min(maxW / sizes[i].w, maxH / sizes[i].h);
+            const w = sizes[i].w * k, h = sizes[i].h * k;
+            doc.addImage(sig.image, 'PNG', x + (sw - w) / 2, pTop + 9 + (maxH - h) / 2, w, h);
+        }
+        const name = sig ? sig.name : s.slot === 'reporter' ? d.reported_by : '';
+        if (name) {
+            font(7, 'bold');
+            const lines = doc.splitTextToSize(name.toUpperCase(), sw - 6).slice(0, 2);
+            doc.text(lines, x + sw / 2, pTop + 27.6 - (lines.length - 1) * 2.6, { align: 'center', lineHeightFactor: 1.2 });
+        }
+        const date = sig ? isoToDmy(sig.signed_at) : s.slot === 'reporter' ? fmtDmy(item.reported_date) : '';
+        text(`Date: ${date}`, x + 1.5, pTop + nameH - 1.6, { size: 8.5 });
+    });
+    const rTop = pTop + nameH;
+    box(L, rTop, sw * 2, remH); box(L + sw * 2, rTop, sw * 2, remH);
+    box(L, pTop, W, nameH + remH, { lw: 0.3 });
+    text('Remark:', L + 1.5, rTop + 4);
+    para(item.remarks, L + 4, rTop + 5.6, sw * 2 - 8, 16);
+    text('Remark:', L + sw * 2 + 1.5, rTop + 4);
+    para(d.after_remarks, L + sw * 2 + 4, rTop + 5.6, sw * 2 - 8, 11);
+    text('***Attached with verification report if applicable***', L + sw * 2 + 1.5, rTop + remH - 2.2);
+
+    doc.setProperties({ title: `Report on Faulty Equipment - ${item.name}`, subject: 'TAR/FOET/LAB/01', creator: 'MechLab' });
+    return doc.output('blob');
+}
+
+function faultyPdfName(item) {
+    const part = v => String(v || '').trim().replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+    return ['Faulty_Report', part(item.lab), part(item.name), part(item.reported_date)].filter(Boolean).join('_') + '.pdf';
+}
+
+function downloadUrl(url, name) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+}
+
+// Makes the PDF from what the server holds (record + signatures) and offers it.
+async function faultyPdfReady(id, { download = false } = {}) {
     const item = S.items.find(i => i.id === id);
     if (!item) { toast('Record not found.', 'error'); return; }
-    const prev = document.title;
-    // The browser suggests the page title as the PDF file name.
-    document.title = `Faulty Report ${item.lab} ${item.name} ${fmtDmy(item.reported_date).replace(/\//g, '-')}`.trim();
-    const restore = () => { document.title = prev; window.removeEventListener('afterprint', restore); };
-    window.addEventListener('afterprint', restore);
-    printArea(faultyFormHtml(item));
-}
-
-async function offerFaultyForm(item) {
+    openModal(`<h3>Preparing PDF…</h3><div class="sheet-body">Filling the Report on Faulty Equipment form.</div><div class="progress indeterminate"><div></div></div>`);
+    let blob, sigs = {};
+    try {
+        sigs = await fetchSignatures(id).catch(() => ({}));
+        blob = await buildFaultyPdf(item, sigs);
+    } catch (err) {
+        closeModal(null);
+        toast(`Could not make the PDF: ${err.message}`, 'error');
+        return;
+    }
+    const name = faultyPdfName(item);
+    const url = URL.createObjectURL(blob);
+    if (download) downloadUrl(url, name);
+    const file = new File([blob], name, { type: 'application/pdf' });
+    const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+    const signed = Object.keys(sigs).length;
     const choice = await openModal(`
-        <h3>Faulty report ready</h3>
-        <div class="sheet-body">The Report on Faulty Equipment form for “${esc(item.name)}” is filled in. Print it, or choose “Save as PDF” in the print window.</div>
-        <div class="sheet-actions">
-            <button class="pill pill-ghost" data-act="modal-close" data-value="">Later</button>
-            <button class="pill pill-primary" data-act="modal-close" data-value="1">${icon('print')} Print / PDF</button>
+        <div class="pdf-ready">
+            <div class="pdf-doc" aria-hidden="true"><span></span><span></span><span></span><b>PDF</b></div>
+            <h3>Faulty report PDF ready</h3>
+            <div class="sheet-body">${download ? `Saved to your downloads as <strong>${esc(name)}</strong>.<br>` : ''}Report on Faulty Equipment for “${esc(item.name)}” · ${signed ? `${signed} of 4 signed` : 'not signed yet'}.</div>
+        </div>
+        <div class="sheet-actions wrap">
+            <button class="pill pill-ghost" data-act="modal-close" data-value="">Done</button>
+            ${canShare ? `<button class="pill pill-tinted" data-act="modal-close" data-value="share">${icon('share')} Share</button>` : ''}
+            ${download ? '' : `<button class="pill pill-tinted" data-act="modal-close" data-value="download">${icon('download')} Download</button>`}
+            <button class="pill pill-primary" data-act="modal-close" data-value="open">${icon('open')} Open PDF</button>
         </div>`);
-    if (choice === '1') printFaultyForm(item.id);
+    if (choice === 'open') {
+        if (!window.open(url, '_blank')) downloadUrl(url, name); // pop-up blocked: download instead
+    }
+    if (choice === 'download') downloadUrl(url, name);
+    if (choice === 'share') navigator.share({ files: [file], title: name }).catch(() => {});
+    setTimeout(() => URL.revokeObjectURL(url), 120_000);
 }
 
 function printReport() {
@@ -2565,7 +2947,12 @@ document.addEventListener('click', async e => {
 
         case 'logout': logout(); break;
         case 'toggle-dark': toggleDark(el); break;
-        case 'faulty-form': printFaultyForm(el.dataset.id); break;
+        case 'faulty-pdf':
+            if (S.edit && S.edit.dirty) toast('The PDF shows the saved record. Tap Save first to include your changes.', 'warn');
+            faultyPdfReady(el.dataset.id);
+            break;
+        case 'sign': signSlot(el.dataset.slot); break;
+        case 'unsign': unsignSlot(el.dataset.slot); break;
         case 'urgency': {
             const seg = el.closest('.segmented');
             const hidden = seg.previousElementSibling;
@@ -2655,6 +3042,7 @@ document.addEventListener('submit', e => {
     if (form === 'login') submitLogin();
     if (form === 'item') saveItem();
     if (form === 'prompt') closeModal($('#prompt-input').value);
+    if (form === 'sign') submitSignature();
     if (form === 'add-tab') closeModal({ type: $('#tab-type').value, fill: $('#tab-fill').value, name: $('#tab-name').value.trim() });
 });
 

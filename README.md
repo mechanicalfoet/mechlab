@@ -97,7 +97,14 @@ starting with `=`, rather than a fixed value.
 
 ## Faulty report form
 
-A faulty record holds every field of the *Report on Faulty Equipment* form (TAR/FOET/LAB/01). After
-saving one, or from its edit screen, **Print / PDF** prints the two-page landscape form filled in; choose
-*Save as PDF* in the print window to keep a file. The extra form fields are stored in `items.details`
-(migration `0002`) and are included in the Excel export and import.
+A faulty record holds every field of the *Report on Faulty Equipment* form (TAR/FOET/LAB/01).
+
+- **Signatures**: the form has four sign-off boxes (Reported by, Verified by before repair, Verified by
+  after repair, Approved by). Each has an *Add signature* pad for drawing with a finger, mouse or pen,
+  plus the signer's name. Signatures are saved with the record when you tap Save. They are stored in the
+  `signatures` table (migration `0003`), not in the shared data download.
+- **PDF**: saving a new faulty report makes the two-page landscape form as a PDF straight away (generated in
+  the browser with jsPDF, `public/vendor/jspdf.umd.min.js`) and downloads it. Open and Share are offered too.
+  An existing report gets the same PDF from **PDF** on its edit screen, or after saving changes.
+- The extra form fields are stored in `items.details` (migration `0002`) and are included in the Excel
+  export and import.
