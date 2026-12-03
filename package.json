@@ -1,0 +1,15 @@
+{
+  "name": "mechlab",
+  "version": "7.0.0",
+  "private": true,
+  "description": "Mechanical Lab Inventory PWA on Cloudflare Pages + D1",
+  "scripts": {
+    "dev": "wrangler pages dev",
+    "db:migrate:local": "wrangler d1 migrations apply mechlab-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply mechlab-db --remote",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
+  }
+}

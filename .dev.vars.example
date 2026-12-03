@@ -1,0 +1,4 @@
+# Copy to .dev.vars for local development (never commit .dev.vars).
+APP_PASSWORD=staff-password-here
+ADMIN_PASSWORD=admin-password-here
+SESSION_SECRET=replace-with-a-long-random-string
