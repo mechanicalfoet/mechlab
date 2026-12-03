@@ -788,7 +788,81 @@ button.row-item:active, .row-item.tappable:active { background: var(--fill); }
 .field-warn { font-size: 12.5px; color: var(--orange); font-weight: 600; margin: 6px 2px 0; animation: fade-up 0.3s var(--ease); }
 .field-warn:empty { display: none; }
 .form-actions { margin-top: 20px; }
+
+/* Faulty report form: sections, half-width pairs, urgency picker */
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+.form-grid > * { grid-column: 1 / -1; }
+.form-grid > .field.half { grid-column: auto; }
+.form-section {
+    margin-top: 22px; padding-bottom: 6px;
+    font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--orange); border-bottom: 1px solid var(--separator, rgba(127, 127, 127, 0.2));
+}
+.form-section:first-child { margin-top: 10px; }
+.segmented.urgency { margin: 0; }
+.segmented.urgency button { height: auto; min-height: 46px; flex-direction: column; gap: 1px; padding: 6px 4px; line-height: 1.15; }
+.segmented.urgency button small { font-size: 10.5px; font-weight: 500; color: var(--text-3); }
+.segmented.urgency button.active.u-0 { color: var(--red); }
+.segmented.urgency button.active.u-1 { color: var(--orange); }
+.segmented.urgency button.active.u-2 { color: var(--green); }
+.segmented.urgency.none::before { opacity: 0; transform: translateX(calc(var(--idx, 0) * 100%)) scale(0.8); }
+.segmented.urgency::before { transition: transform 0.4s var(--spring), opacity 0.25s; }
+.report-cta {
+    display: flex; align-items: center; gap: 12px;
+    margin-top: 14px; padding: 12px 12px 12px 14px;
+    border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-sm, 0 1px 3px rgba(0, 0, 0, 0.08));
+    animation: fade-up 0.4s var(--ease) both;
+}
+.report-cta .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.report-cta strong { font-size: 14.5px; }
+.report-cta small { font-size: 12px; color: var(--text-3); }
 .meta-line { font-size: 12px; color: var(--text-3); text-align: center; margin-top: 12px; }
+
+/* ---------- Dark mode button & switch ---------- */
+#theme-btn { position: relative; }
+#theme-btn svg { position: absolute; transition: transform 0.5s var(--spring), opacity 0.3s; }
+#theme-btn .i-sun { opacity: 0; transform: rotate(-90deg) scale(0.4); }
+:root[data-theme="dark"] #theme-btn .i-moon { opacity: 0; transform: rotate(90deg) scale(0.4); }
+:root[data-theme="dark"] #theme-btn .i-sun { opacity: 1; transform: none; }
+
+.switch {
+    position: relative;
+    width: 51px;
+    height: 31px;
+    border-radius: 999px;
+    background: var(--fill);
+    flex-shrink: 0;
+    transition: background 0.3s;
+}
+.switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 27px;
+    height: 27px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18), 0 1px 1px rgba(0, 0, 0, 0.1);
+    transition: transform 0.4s var(--spring);
+}
+.switch.on { background: var(--green); }
+.switch.on::after { transform: translateX(20px); }
+button.row-item:active .switch::after { width: 31px; }
+button.row-item:active .switch.on::after { transform: translateX(16px); }
+
+/* Theme change: the new theme spreads in a circle from the button that was pressed */
+html[data-nav="theme"] .app-header,
+html[data-nav="theme"] .tab-bar,
+html[data-nav="theme"] .app-main,
+html[data-nav="theme"] #fab-root { view-transition-name: none; }
+html[data-nav="theme"]::view-transition-new(root) {
+    animation: theme-reveal 0.6s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+@keyframes theme-reveal {
+    from { clip-path: circle(0px at var(--tx, 50%) var(--ty, 0px)); }
+    to { clip-path: circle(150vmax at var(--tx, 50%) var(--ty, 0px)); }
+}
 
 /* ---------- Segmented control ---------- */
 .segmented {
@@ -853,6 +927,17 @@ button.row-item:active, .row-item.tappable:active { background: var(--fill); }
 .asset-head .row-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .asset-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding: 0 14px 12px; }
 .asset-tabs { margin: 14px 0 10px; }
+.chip-new {
+    display: inline-block; margin-right: 5px; padding: 1px 6px; border-radius: 6px;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase;
+    background: var(--green); color: #fff; vertical-align: 1px;
+}
+.asset-new-tab-note {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin: -2px 0 10px; padding: 8px 8px 8px 14px; border-radius: 12px;
+    background: color-mix(in srgb, var(--green) 10%, transparent); color: var(--text-2); font-size: 13px;
+    animation: fade-up 0.35s var(--ease) both;
+}
 .asset-formula-bar {
     position: sticky;
     top: calc(var(--header-h) + var(--safe-top) + 8px);
@@ -1079,7 +1164,7 @@ html[data-nav="fade"]::view-transition-new(page) { animation: vt-fade-in 0.35s v
 @media print {
     body.printing > *:not(#print-area) { display: none !important; }
     body.printing #print-area { display: block; color: #000; background: #fff; font-size: 11px; }
-    body.printing { background: #fff; }
+    body.printing, html:has(body.printing) { background: #fff !important; }
     #print-area h1 { font-size: 18px; margin-bottom: 2px; }
     #print-area h2 { font-size: 14px; margin: 16px 0 6px; }
     #print-area .print-meta { color: #444; margin-bottom: 10px; }
@@ -1088,6 +1173,50 @@ html[data-nav="fade"]::view-transition-new(page) { animation: vt-fade-in 0.35s v
     #print-area th, #print-area td { border: 1px solid #999; padding: 4px 6px; text-align: left; vertical-align: top; }
     #print-area th { background: #e8e8e8; }
     @page { margin: 12mm; }
+
+    /* Report on Faulty Equipment (TAR/FOET/LAB/01): landscape A4, one section per page */
+    @page faulty { size: A4 landscape; margin: 9mm 12mm; }
+    #print-area .ff-page { page: faulty; break-after: page; font-family: Calibri, Carlito, "Segoe UI", Arial, sans-serif; font-size: 10.5pt; color: #000; }
+    #print-area .ff-page:last-child { break-after: auto; }
+    #print-area .ff-code { text-align: right; font-size: 7.5pt; line-height: 1.25; }
+    #print-area .ff-title { text-align: center; font-size: 10pt; line-height: 1.35; margin: 2px 0 4px; }
+    #print-area .ff-page table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    #print-area .ff-page th, #print-area .ff-page td { border: 1px solid #000; padding: 3px 6px; vertical-align: top; text-align: left; background: none; font-weight: normal; }
+    #print-area .ff-page .v { font-family: Arial, sans-serif; font-size: 9.5pt; }
+    #print-area .ff-head td { background: #ececec !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; height: 22px; }
+    #print-area .ff-head td.v { background: #ececec !important; }
+    #print-area .ff-head i { font-size: 9.5pt; }
+    #print-area .ff-main { margin-top: 3px; border: 1.5px solid #000; }
+    #print-area .ff-equip { height: 112px; }
+    #print-area .ff-line { margin-top: 2px; }
+    #print-area .ff-line .v { margin-left: 8px; }
+    #print-area .ff-gap { margin-top: 30px; }
+    #print-area .ff-label { vertical-align: middle; }
+    #print-area .ff-desc { height: 236px; position: relative; }
+    #print-area .ff-text { margin: 2px 0 0 12px; white-space: normal; overflow-wrap: anywhere; }
+    #print-area .ff-small { font-size: 7pt; }
+    #print-area .ff-note { font-size: 7.5pt; margin: 14px 0 6px; }
+    #print-area .ff-action { position: relative; }
+    #print-area .ff-action .ff-text { min-height: 66px; }
+    #print-area .ff-urgency { position: absolute; left: 10px; bottom: 30px; width: 300px; font-size: 10pt; }
+    #print-area .ff-urgency table { width: 288px; margin-top: 3px; }
+    #print-area .ff-urgency .boxes td { border: 2px solid #000; height: 18px; position: relative; padding: 0; }
+    #print-area .ff-urgency .boxes td.ticked::after {
+        content: ""; position: absolute; left: 12%; right: 12%; top: 50%; border-top: 1.5px solid #000; transform: rotate(-14deg);
+    }
+    #print-area .ff-urgency .labels td { border: none; text-align: center; padding: 1px 0; font-size: 9.5pt; line-height: 1.2; }
+    #print-area .ff-sign { margin-top: 10px; break-inside: avoid; }
+    #print-area .ff-sign th { text-align: center; font-weight: bold; padding: 1px; }
+    #print-area .ff-sign td { text-align: center; padding: 1px; }
+    #print-area .ff-sign tr.blank td { height: 38px; }
+    #print-area .ff-sign2 { margin-top: 2px; }
+    #print-area .ff-sign2 td { position: relative; }
+    #print-area .ff-sign2 small { font-size: 8pt; }
+    #print-area .ff-sign2 .names td { height: 92px; }
+    #print-area .ff-signer { position: absolute; left: 6px; right: 6px; bottom: 20px; text-align: center; font-weight: bold; font-size: 8.5pt; text-transform: uppercase; }
+    #print-area .ff-date { position: absolute; left: 4px; bottom: 2px; }
+    #print-area .ff-sign2 .remarks td { height: 72px; }
+    #print-area .ff-attach { position: absolute; left: 8px; bottom: 3px; }
 }
 
 /* ---------- Asset editor: spreadsheet sizing ---------- */

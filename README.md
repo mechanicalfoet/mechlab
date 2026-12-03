@@ -68,12 +68,36 @@ More → Import accepts `.xlsx`, `.xls` and `.csv`:
   *Description of Stock Items* header row.
 - CSV rows: `location, category, code, name, extra`.
 
+Importing never overwrites. Records MechLab already holds are skipped, and only new ones are added,
+so several people can import their latest copy of the same file. A record counts as the same when:
+
+- equipment / write-off: same lab and stock code (or the same name, when the row had no code);
+- teaching materials: same lab, item name and quantity;
+- faulty reports: same lab, code or name, problem and reported date.
+
+If a file lists the same record twice, both copies are kept. *Replace all data* (admin only) still
+clears everything first.
+
 ## Editing an original asset workbook
 
-Use **More → Data Management → Edit Asset Stocklist (.xlsx)** to edit cells in an existing
-workbook and download a separate copy. The editor runs in the browser; it does not upload the
-workbook to the API or save it in D1. It edits values only within each worksheet's existing range,
-so rows and columns are not inserted or removed. The original worksheet layout, styles, formulas,
-images and comments are retained. Excel recalculates formulas when the downloaded workbook is
-opened. Shared-formula anchor cells must remain formulas; replace them with another formula
+Use **More → Edit asset stocklist** to open an `.xlsx` workbook in the browser and:
+
+- edit cells (values and formulas);
+- **+ Column**: add a column after the last used one. Its heading goes on the selected row, or on the
+  detected heading row, and copies the neighbouring heading's style;
+- **+ Tab**: add a *Teaching Materials*, *Asset Write Off*, *Equipment List* or blank tab. Module tabs can be
+  pre-filled with MechLab's records for the labs in the file, or for all labs;
+- **Save as new file**: download the result under a new name. The original file is never changed;
+- **Add to MechLab**: import the edited workbook, including its new tabs, with the duplicate check above.
+
+The workbook stays in the browser until one of these actions. Existing sheets, layout, styles, formulas,
+images and comments are kept, and nothing is moved or renumbered. Excel recalculates formulas when the
+file is opened. Shared-formula anchor cells must remain formulas; replace them with another formula
 starting with `=`, rather than a fixed value.
+
+## Faulty report form
+
+A faulty record holds every field of the *Report on Faulty Equipment* form (TAR/FOET/LAB/01). After
+saving one, or from its edit screen, **Print / PDF** prints the two-page landscape form filled in; choose
+*Save as PDF* in the print window to keep a file. The extra form fields are stored in `items.details`
+(migration `0002`) and are included in the Excel export and import.

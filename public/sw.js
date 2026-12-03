@@ -1,6 +1,6 @@
 // MechLab service worker.
 // Bump VERSION whenever app.js, styles.css or index.html change, so installed apps update.
-const VERSION = 'mechlab-v7.1.0';
+const VERSION = 'mechlab-v7.2.0';
 const SHELL = ['/', '/app.js', '/styles.css', '/manifest.json', '/workbook-editor-core.js', '/vendor/jszip.min.js', '/icons/icon-192.png', '/icons/icon-512.png'];
 const XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
 

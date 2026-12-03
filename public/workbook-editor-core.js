@@ -153,11 +153,67 @@
         return xml.slice(0, data.closeAt) + rowXml + xml.slice(data.closeAt);
     }
 
+    function columnName(number) {
+        let name = '';
+        for (let value = number; value > 0; value = Math.floor((value - 1) / 26)) {
+            name = String.fromCharCode((value - 1) % 26 + 65) + name;
+        }
+        return name;
+    }
+
+    // The style index (s="…") of a cell, so a new cell can look like its neighbour.
+    function cellStyleIndex(xml, address) {
+        const cell = address && cellRange(xml, address);
+        if (!cell) return null;
+        const s = xmlAttributes(cell.open).s;
+        return s !== undefined && /^\d+$/.test(s) ? Number(s) : null;
+    }
+
+    // Widens <dimension ref="A1:F20"> so it still covers every cell after new ones are added.
+    function expandDimension(xml, address) {
+        const dim = findElement(xml, 'dimension');
+        if (!dim) return xml;
+        const ref = xmlAttributes(dim.open).ref || '';
+        const parts = ref.split(':');
+        const cell = /^([A-Z]+)(\d+)$/;
+        const start = cell.exec(parts[0]), end = cell.exec(parts[1] || parts[0]), add = cell.exec(address);
+        if (!start || !end || !add) return xml;
+        const maxCol = Math.max(columnNumber(end[1]), columnNumber(add[1]));
+        const maxRow = Math.max(Number(end[2]), Number(add[2]));
+        const next = `${parts[0]}:${columnName(maxCol)}${maxRow}`;
+        if (next === ref) return xml;
+        const tag = dim.open.replace(/\sref\s*=\s*(?:"[^"]*"|'[^']*')/, ` ref="${next}"`);
+        return xml.slice(0, dim.start) + tag + xml.slice(dim.openEnd);
+    }
+
+    // Gives a column a width, unless the sheet already sets one for it.
+    function ensureColumnWidth(xml, column, width) {
+        const cols = findElement(xml, 'cols');
+        const colTag = `<col min="${column}" max="${column}" width="${Number(width)}" customWidth="1"/>`;
+        if (cols && !cols.selfClosing) {
+            const re = /<(?:[A-Za-z_][\w.-]*:)?col\b[^>]*>/g;
+            re.lastIndex = cols.openEnd;
+            let match;
+            while ((match = re.exec(xml)) && match.index < cols.closeAt) {
+                const a = xmlAttributes(match[0]);
+                if (Number(a.min) <= column && column <= Number(a.max)) return xml;
+            }
+            const prefix = (cols.name.match(/^(.*:)/) || ['', ''])[1];
+            return xml.slice(0, cols.closeAt) + colTag.replace('<col', `<${prefix}col`) + xml.slice(cols.closeAt);
+        }
+        if (cols) return xml; // <cols/> with nothing in it is unusual: leave the sheet alone.
+        const data = findElement(xml, 'sheetData');
+        if (!data) return xml;
+        const prefix = (data.name.match(/^(.*:)/) || ['', ''])[1];
+        return xml.slice(0, data.start) + `<${prefix}cols>${colTag.replace('<col', `<${prefix}col`)}</${prefix}cols>` + xml.slice(data.start);
+    }
+
     function patchCellXml(xml, address, edit) {
         const current = cellRange(xml, address);
         if (!current) {
-            const cell = makeCell(`<c r="${address}">`, cellInner(edit, ''), edit.kind);
-            return insertCellIntoSheet(xml, address, cell);
+            const style = Number.isInteger(edit.style) ? ` s="${edit.style}"` : '';
+            const cell = makeCell(`<c r="${address}"${style}>`, cellInner(edit, ''), edit.kind);
+            return expandDimension(insertCellIntoSheet(xml, address, cell), address);
         }
         const inner = current.selfClosing ? '' : xml.slice(current.openEnd, current.closeAt);
         const replacement = makeCell(current.open, cellInner(edit, inner), edit.kind);
@@ -209,7 +265,100 @@
         return xml.replace('</workbook>', '<calcPr fullCalcOnLoad="1" forceFullCalc="1"/></workbook>');
     }
 
-    async function patchWorkbook(buffer, editsBySheet, JSZip) {
+    const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+    const WORKSHEET_REL = `${REL_NS}/worksheet`;
+    const WORKSHEET_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
+
+    function validateSheetName(name, existingNames) {
+        const clean = String(name || '').trim();
+        if (!clean) throw new Error('Enter a name for the new tab.');
+        if (clean.length > 31) throw new Error('Tab names can be at most 31 characters.');
+        if (/[\[\]:*?\/\\]/.test(clean)) throw new Error('Tab names cannot contain [ ] : * ? / \\');
+        if (/^'|'$/.test(clean)) throw new Error('Tab names cannot start or end with an apostrophe.');
+        if (clean.toLowerCase() === 'history') throw new Error('"History" is reserved by Excel.');
+        if ([...existingNames].some(n => n.toLowerCase() === clean.toLowerCase())) throw new Error(`A tab named "${clean}" already exists.`);
+        return clean;
+    }
+
+    // Builds the XML of a brand-new worksheet: a frozen heading row, then the data.
+    function buildSheetXml(rows, { headerStyle = null, bodyStyle = null, widths = [] } = {}) {
+        let maxCol = 1;
+        const rowXml = rows.map((row, r) => {
+            const style = r === 0 ? headerStyle : bodyStyle;
+            const s = Number.isInteger(style) ? ` s="${style}"` : '';
+            const cells = row.map((value, c) => {
+                const address = `${columnName(c + 1)}${r + 1}`;
+                if (value === null || value === undefined || value === '') return s ? `<c r="${address}"${s}/>` : '';
+                maxCol = Math.max(maxCol, c + 1);
+                if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${address}"${s}><v>${value}</v></c>`;
+                return `<c r="${address}"${s} t="inlineStr"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
+            }).join('');
+            maxCol = Math.max(maxCol, row.length);
+            return `<row r="${r + 1}">${cells}</row>`;
+        }).join('');
+        const cols = widths.length
+            ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Number(w) || 12}" customWidth="1"/>`).join('')}</cols>`
+            : '';
+        const frozen = rows.length > 1
+            ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+            : '<sheetViews><sheetView workbookViewId="0"/></sheetViews>';
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+            `<worksheet xmlns="${MAIN_NS}" xmlns:r="${REL_NS}">` +
+            `<dimension ref="A1:${columnName(maxCol)}${Math.max(rows.length, 1)}"/>${frozen}` +
+            `<sheetFormatPr defaultRowHeight="15"/>${cols}<sheetData>${rowXml}</sheetData>` +
+            '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>';
+    }
+
+    // Adds a worksheet to the package: its part, the workbook's sheet list, the relationship and the content type.
+    // Nothing that already exists is moved or renumbered, so formulas and named ranges keep pointing where they did.
+    function addSheetToPackage(zip, xml, sheet) {
+        const name = validateSheetName(sheet.name, sheetPaths(xml.workbook, xml.rels).keys());
+
+        let n = 1;
+        while (zip.file(`xl/worksheets/sheet${n}.xml`)) n++;
+        const path = `xl/worksheets/sheet${n}.xml`;
+
+        const ids = new Set();
+        xml.rels.replace(/\bId\s*=\s*"([^"]*)"/g, (_, id) => ids.add(id));
+        let r = ids.size + 1;
+        while (ids.has(`rId${r}`)) r++;
+        const rid = `rId${r}`;
+
+        let sheetId = 0;
+        xml.workbook.replace(/<(?:[A-Za-z_][\w.-]*:)?sheet\b[^>]*>/g, tag => {
+            sheetId = Math.max(sheetId, Number(xmlAttributes(tag).sheetId) || 0);
+            return tag;
+        });
+        sheetId++;
+
+        const sheetsClose = xml.workbook.match(/<\/((?:[A-Za-z_][\w.-]*:)?)sheets>/);
+        if (!sheetsClose) throw new Error('The workbook has no sheet list.');
+        const prefix = sheetsClose[1];
+        const entry = `<${prefix}sheet xmlns:r="${REL_NS}" name="${escapeXml(name)}" sheetId="${sheetId}" r:id="${rid}"/>`;
+        xml.workbook = xml.workbook.replace(sheetsClose[0], entry + sheetsClose[0]);
+
+        if (!/<\/Relationships>/.test(xml.rels)) throw new Error('The workbook relationships are damaged.');
+        xml.rels = xml.rels.replace('</Relationships>',
+            `<Relationship Id="${rid}" Type="${WORKSHEET_REL}" Target="worksheets/sheet${n}.xml"/></Relationships>`);
+
+        if (!/<\/Types>/.test(xml.types)) throw new Error('The workbook content list is damaged.');
+        xml.types = xml.types.replace('</Types>', `<Override PartName="/${path}" ContentType="${WORKSHEET_TYPE}"/></Types>`);
+
+        zip.file(path, buildSheetXml(sheet.rows || [], sheet));
+        return name;
+    }
+
+    async function readSheetXml(zip, paths, sheetName) {
+        const path = paths.get(sheetName);
+        const file = path && zip.file(path);
+        return file ? file.async('string') : null;
+    }
+
+    // options.newSheets: [{ name, rows, widths, headerStyleFrom: {sheet, address}, bodyStyleFrom: {sheet, address} }]
+    // An edit may carry styleFrom: an address on the same sheet whose look a newly created cell copies.
+    // options.columnWidths: { [sheetName]: { [columnNumber]: width } } for columns that were added.
+    async function patchWorkbook(buffer, editsBySheet, JSZip, options = {}) {
         if (!JSZip || typeof JSZip.loadAsync !== 'function') throw new Error('The workbook editing library has not loaded.');
         const zip = await JSZip.loadAsync(buffer);
         const workbookFile = zip.file('xl/workbook.xml');
@@ -218,24 +367,57 @@
 
         const workbookXml = await workbookFile.async('string');
         const relationshipsXml = await relationshipsFile.async('string');
-        const paths = sheetPaths(workbookXml, relationshipsXml);
+        let paths = sheetPaths(workbookXml, relationshipsXml);
         let editCount = 0;
 
-        for (const [sheetName, edits] of Object.entries(editsBySheet)) {
-            if (!edits.length) continue;
+        const newSheets = options.newSheets || [];
+        if (newSheets.length) {
+            const typesFile = zip.file('[Content_Types].xml');
+            if (!typesFile) throw new Error('This is not a supported .xlsx workbook.');
+            const xml = { workbook: workbookXml, rels: relationshipsXml, types: await typesFile.async('string') };
+            for (const sheet of newSheets) {
+                // Style indexes belong to the whole workbook, so a new tab can borrow an existing tab's heading look.
+                const styleOf = async from => {
+                    if (!from) return null;
+                    const source = await readSheetXml(zip, paths, from.sheet);
+                    return source ? cellStyleIndex(source, from.address) : null;
+                };
+                addSheetToPackage(zip, xml, {
+                    ...sheet,
+                    headerStyle: await styleOf(sheet.headerStyleFrom),
+                    bodyStyle: await styleOf(sheet.bodyStyleFrom),
+                });
+            }
+            zip.file('xl/_rels/workbook.xml.rels', xml.rels, { createFolders: false });
+            zip.file('[Content_Types].xml', xml.types, { createFolders: false });
+            zip.file('xl/workbook.xml', xml.workbook, { createFolders: false });
+            paths = sheetPaths(xml.workbook, xml.rels);
+        }
+
+        const sheetNames = new Set([...Object.keys(editsBySheet), ...Object.keys(options.columnWidths || {})]);
+        for (const sheetName of sheetNames) {
+            const edits = editsBySheet[sheetName] || [];
+            const widths = (options.columnWidths || {})[sheetName] || {};
+            if (!edits.length && !Object.keys(widths).length) continue;
             const path = paths.get(sheetName);
             if (!path) throw new Error(`Worksheet "${sheetName}" could not be found.`);
             const file = zip.file(path);
             if (!file) throw new Error(`Worksheet file for "${sheetName}" is missing.`);
-            let xml = await file.async('string');
+            const original = await file.async('string');
+            let xml = original;
             for (const edit of edits) {
-                xml = patchCellXml(xml, edit.address, edit);
+                const style = edit.styleFrom ? cellStyleIndex(original, edit.styleFrom) : null;
+                xml = patchCellXml(xml, edit.address, { ...edit, style });
                 editCount++;
             }
+            for (const [column, width] of Object.entries(widths)) xml = ensureColumnWidth(xml, Number(column), width);
             zip.file(path, xml, { createFolders: false });
         }
 
-        if (editCount) zip.file('xl/workbook.xml', setCalculationOnLoad(workbookXml), { createFolders: false });
+        if (editCount) {
+            const current = await zip.file('xl/workbook.xml').async('string');
+            zip.file('xl/workbook.xml', setCalculationOnLoad(current), { createFolders: false });
+        }
         return zip.generateAsync({
             type: 'arraybuffer',
             compression: 'DEFLATE',
@@ -243,5 +425,5 @@
         });
     }
 
-    return { patchCellXml, patchWorkbook };
+    return { patchCellXml, patchWorkbook, validateSheetName, buildSheetXml, ensureColumnWidth, cellStyleIndex };
 });

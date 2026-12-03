@@ -19,7 +19,16 @@ const TEXT_FIELDS = {
     reported_date: 10, status: 40, reason: 1000, remarks: 2000,
 };
 
-const ITEM_COLUMNS = 'id, lab, module, code, name, po_no, qty_unit, problem, reported_date, status, reason, remarks, has_image, version, created_at, updated_at, updated_by';
+// Faulty report form fields kept in items.details (JSON). Anything else sent is dropped.
+const DETAIL_FIELDS = {
+    faulty: {
+        lab_name: 120, ref_no: 60, incident_date: 10, incident_time: 5, urgency: 12,
+        proposed_action: 1500, actual_action: 1500, reported_by: 120, after_remarks: 1000,
+    },
+};
+const URGENCY = ['Urgent', 'Normal', 'Not Urgent'];
+
+const ITEM_COLUMNS = 'id, lab, module, code, name, po_no, qty_unit, problem, reported_date, status, reason, remarks, details, has_image, version, created_at, updated_at, updated_by';
 
 const COOKIE = 'mlsess';
 const SESSION_DAYS = 30;
@@ -260,7 +269,26 @@ function cleanItem(input) {
         out.status = '';
     }
     if (module !== 'faulty' || !/^\d{4}-\d{2}-\d{2}$/.test(out.reported_date)) out.reported_date = '';
+    out.details = cleanDetails(module, input.details);
     return out;
+}
+
+function cleanDetails(module, input) {
+    const spec = DETAIL_FIELDS[module];
+    if (!spec) return '{}';
+    let src = input;
+    if (typeof src === 'string') { try { src = JSON.parse(src); } catch { src = {}; } }
+    if (!src || typeof src !== 'object' || Array.isArray(src)) src = {};
+    const out = {};
+    for (const [field, max] of Object.entries(spec)) {
+        const v = src[field] == null ? '' : String(src[field]).trim();
+        if (v.length > max) throw new HttpError(400, `"${field}" is too long (max ${max} characters).`);
+        if (v) out[field] = v;
+    }
+    if (out.incident_date && !/^\d{4}-\d{2}-\d{2}$/.test(out.incident_date)) delete out.incident_date;
+    if (out.incident_time && !/^\d{2}:\d{2}$/.test(out.incident_time)) delete out.incident_time;
+    if (out.urgency && !URGENCY.includes(out.urgency)) delete out.urgency;
+    return JSON.stringify(out);
 }
 
 // undefined = keep the current image, null = remove it, object = replace it.
@@ -354,9 +382,9 @@ async function createItem(body, env, user) {
     const id = crypto.randomUUID();
     const ts = nowIso();
     await env.DB.batch([
-        env.DB.prepare(`INSERT INTO items (${ITEM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?)`)
+        env.DB.prepare(`INSERT INTO items (${ITEM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?)`)
             .bind(id, item.lab, item.module, item.code, item.name, item.po_no, item.qty_unit, item.problem,
-                item.reported_date, item.status, item.reason, item.remarks, ts, ts, user.n),
+                item.reported_date, item.status, item.reason, item.remarks, item.details, ts, ts, user.n),
         ...imageStmts(env, id, image || undefined),
         logStmt(env, user, item.lab, MODULES[item.module].category, 'ADDED', `Added ${describe(item)}`),
     ]);
@@ -384,10 +412,10 @@ async function updateItem(id, body, env, user) {
 
     const results = await env.DB.batch([
         env.DB.prepare(`UPDATE items SET lab = ?, code = ?, name = ?, po_no = ?, qty_unit = ?, problem = ?, reported_date = ?,
-                        status = ?, reason = ?, remarks = ?, version = version + 1, updated_at = ?, updated_by = ?
+                        status = ?, reason = ?, remarks = ?, details = ?, version = version + 1, updated_at = ?, updated_by = ?
                         WHERE id = ? AND version = ?`)
             .bind(item.lab, item.code, item.name, item.po_no, item.qty_unit, item.problem, item.reported_date,
-                item.status, item.reason, item.remarks, ts, user.n, id, existing.version),
+                item.status, item.reason, item.remarks, item.details, ts, user.n, id, existing.version),
         ...imageStmts(env, id, image),
         log,
     ]);
@@ -456,15 +484,47 @@ async function importRows(body, env, user) {
         );
     }
 
-    const clean = [];
+    const valid = [];
     const errors = [];
     rows.forEach((row, i) => {
         try {
-            clean.push({ id: crypto.randomUUID(), ...cleanItem(row) });
+            const item = cleanItem(row);
+            const occ = Math.max(1, parseInt(row.occ, 10) || 0);
+            valid.push({ id: crypto.randomUUID(), occ, ...item });
         } catch (e) {
             errors.push(`Row ${i + 1}: ${e.message}`);
         }
     });
+
+    // Duplicate check: count what each lab already holds per record key. A row is new only when
+    // its occurrence number in the file (occ, counted by the client over the whole file) is above
+    // that count. Re-importing the same or an updated file therefore adds only the missing records,
+    // and several identical records (e.g. three uncoded "Chair" rows) are still kept.
+    const existing = new Map();
+    if (valid.length && !body.clear) {
+        const labs = JSON.stringify([...new Set(valid.map(r => r.lab))]);
+        const { results } = await env.DB.prepare(
+            `SELECT lab, module, code, name, qty_unit, problem, reported_date FROM items
+             WHERE lab IN (SELECT value FROM json_each(?))`
+        ).bind(labs).all();
+        for (const it of results) {
+            const k = dedupeKey(it);
+            existing.set(k, (existing.get(k) || 0) + 1);
+        }
+    }
+    const seenInRequest = new Map();
+    const clean = [];
+    let duplicates = 0;
+    // Rows from an older client carry no occ: fall back to counting within this request.
+    const hasOcc = rows.some(x => x && x.occ);
+    for (const r of valid) {
+        const k = dedupeKey(r);
+        const occ = hasOcc ? r.occ : (seenInRequest.get(k) || 0) + 1;
+        seenInRequest.set(k, (seenInRequest.get(k) || 0) + 1);
+        if (occ <= (existing.get(k) || 0)) { duplicates++; continue; }
+        delete r.occ;
+        clean.push(r);
+    }
 
     const ts = nowIso();
     if (clean.length) {
@@ -477,18 +537,47 @@ async function importRows(body, env, user) {
                                    json_extract(value, '$.code'), json_extract(value, '$.name'), json_extract(value, '$.po_no'),
                                    json_extract(value, '$.qty_unit'), json_extract(value, '$.problem'), json_extract(value, '$.reported_date'),
                                    json_extract(value, '$.status'), json_extract(value, '$.reason'), json_extract(value, '$.remarks'),
-                                   0, 1, ?2, ?2, ?3
+                                   json_extract(value, '$.details'), 0, 1, ?2, ?2, ?3
                             FROM json_each(?1)`).bind(data, ts, user.n),
         );
     }
 
     if (body.log && typeof body.log === 'object') {
+        // The client sends the totals of earlier chunks; this request adds its own.
         const file = String(body.log.file || 'file').slice(0, 200);
-        const total = Number(body.log.total) || 0;
+        const added = (Number(body.log.added) || 0) + clean.length;
+        const dup = (Number(body.log.existing) || 0) + duplicates;
         stmts.push(logStmt(env, user, 'SYSTEM', 'Import File', 'IMPORTED',
-            `${body.log.overwrite ? 'Replaced all data with' : 'Imported'} ${total} item(s) from "${file}"`));
+            `${body.log.overwrite ? 'Replaced all data with' : 'Imported'} ${added} new item(s) from "${file}"` +
+            (dup ? ` (${dup} already in MechLab, skipped)` : '')));
     }
 
     if (stmts.length) await env.DB.batch(stmts);
-    return json({ imported: clean.length, skipped: errors.length, errors: errors.slice(0, 20) });
+    return json({ imported: clean.length, duplicates, skipped: errors.length, errors: errors.slice(0, 20) });
+}
+
+// Codes this app (or the old app) made up for rows that had none. Such records are matched by name.
+function isGeneratedCode(module, code) {
+    if (module === 'equipment') return /\/EQ-[0-9A-Z]+$/i.test(code);
+    if (module === 'writeoff') return /^AST-[0-9A-Z]{8,}$/i.test(code);
+    return false;
+}
+
+// Identifies "the same record" for the import duplicate check. Keep in step with dedupeKey in public/app.js.
+function dedupeKey(it) {
+    const n = v => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const code = n(it.code);
+    let key;
+    switch (it.module) {
+        case 'equipment':
+        case 'writeoff':
+            key = code && !isGeneratedCode(it.module, code) ? `c:${code}` : `n:${n(it.name)}`;
+            break;
+        case 'teaching':
+            key = `n:${n(it.name)}|${n(it.qty_unit)}`;
+            break;
+        default: // faulty
+            key = `f:${code || n(it.name)}|${n(it.problem)}|${n(it.reported_date)}`;
+    }
+    return `${normalizeLab(it.lab)}|${it.module}|${key}`;
 }

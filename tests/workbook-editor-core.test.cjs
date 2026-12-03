@@ -51,3 +51,45 @@ test('patches workbook cells while preserving unrelated zip entries', async () =
         new Uint8Array([1, 2, 3, 4]),
     );
 });
+
+test('adds a new tab and a styled column without touching existing parts', async () => {
+    const sourceZip = new JSZip();
+    sourceZip.file('[Content_Types].xml', '<Types><Override PartName="/xl/worksheets/sheet1.xml" ContentType="x"/></Types>');
+    sourceZip.file('xl/workbook.xml', '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="N101A" sheetId="3" r:id="rId1"/></sheets></workbook>');
+    sourceZip.file('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="styles.xml"/></Relationships>');
+    const sheet1 = '<worksheet><dimension ref="A1:B2"/><sheetData><row r="1"><c r="A1" s="9" t="inlineStr"><is><t>Description of Stock Items</t></is></c><c r="B1" s="9"/></row><row r="2"><c r="A2" s="5"><v>1</v></c></row></sheetData></worksheet>';
+    sourceZip.file('xl/worksheets/sheet1.xml', sheet1);
+    const original = await sourceZip.generateAsync({ type: 'arraybuffer' });
+
+    const output = await patchWorkbook(original, {
+        N101A: [{ address: 'C1', kind: 'string', value: 'Condition', styleFrom: 'B1' }],
+        'Teaching Materials': [{ address: 'B2', kind: 'string', value: 'Marker' }],
+    }, JSZip, {
+        newSheets: [{ name: 'Teaching Materials', rows: [['Location', 'Item Name'], ['N101A', 'Pen']], widths: [12, 40], headerStyleFrom: { sheet: 'N101A', address: 'A1' } }],
+        columnWidths: { N101A: { 3: 18 } },
+    });
+    const zip = await JSZip.loadAsync(output);
+    const wb = await zip.file('xl/workbook.xml').async('string');
+    const rels = await zip.file('xl/_rels/workbook.xml.rels').async('string');
+    const types = await zip.file('[Content_Types].xml').async('string');
+    const s1 = await zip.file('xl/worksheets/sheet1.xml').async('string');
+    const s2 = await zip.file('xl/worksheets/sheet2.xml').async('string');
+
+    assert.match(wb, /<sheet name="N101A" sheetId="3" r:id="rId1"\/>/);
+    assert.match(wb, /name="Teaching Materials" sheetId="4" r:id="rId3"/);
+    assert.match(rels, /Id="rId3"[^>]*Target="worksheets\/sheet2.xml"/);
+    assert.match(types, /PartName="\/xl\/worksheets\/sheet2.xml"/);
+    assert.match(s1, /<c r="C1" s="9" t="inlineStr"><is><t xml:space="preserve">Condition<\/t><\/is><\/c><\/row>/);
+    assert.match(s1, /<dimension ref="A1:C2"\/>/);
+    assert.match(s1, /<cols><col min="3" max="3" width="18" customWidth="1"\/><\/cols><sheetData>/);
+    assert.match(s2, /<c r="A1" s="9" t="inlineStr"><is><t xml:space="preserve">Location<\/t>/);
+    assert.match(s2, /<c r="B2" t="inlineStr"><is><t xml:space="preserve">Marker<\/t>/);
+    assert.ok(s1.includes('<c r="A1" s="9" t="inlineStr"><is><t>Description of Stock Items</t></is></c>'));
+});
+
+test('refuses a duplicate or invalid tab name', async () => {
+    const { validateSheetName } = require('../public/workbook-editor-core.js');
+    assert.throws(() => validateSheetName('n101a', ['N101A']), /already exists/);
+    assert.throws(() => validateSheetName('a/b', []), /cannot contain/);
+    assert.equal(validateSheetName('  Notes ', []), 'Notes');
+});

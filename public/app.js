@@ -6,7 +6,7 @@
    the same records. No inline handlers: all clicks go through data-act.
    ===================================================================== */
 
-const APP_VERSION = '7.1.0';
+const APP_VERSION = '7.2.0';
 const CHUNK_SIZE = 300;          // rows per import request
 const AUTO_SYNC_MS = 60_000;     // refresh shared data this often while visible
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -88,13 +88,27 @@ const MODULES = {
         key: 'faulty', label: 'Faulty / Repair', short: 'Faulty Report', accent: 'orange',
         desc: 'Report & track issues',
         statuses: ['Pending Repair', 'Repaired', 'Returned'],
+        // Follows the "Report on Faulty Equipment" form (TAR/FOET/LAB/01). detail: true fields live in items.details.
         fields: [
-            { key: 'code', label: 'Stock List Number / Equipment Code', ph: 'e.g. ST/P103/2015/E001', max: 120 },
-            { key: 'name', label: 'Equipment Name', ph: 'e.g. Lathe Machine', required: true, max: 300 },
-            { key: 'problem', label: 'Problem Description', ph: 'e.g. Abnormal motor noise', type: 'textarea', max: 1000 },
-            { key: 'reported_date', label: 'Reported Date', type: 'date' },
+            { section: 'Report' },
+            { key: 'lab_name', detail: true, label: 'Name of Laboratory / Workshop / Centre', ph: 'e.g. Robot Automation Lab', max: 120 },
+            { key: 'reported_date', label: 'Report Date', type: 'date', half: true },
+            { key: 'ref_no', detail: true, label: 'Ref No (for lab use only)', ph: 'Optional', max: 60, half: true },
+            { section: 'Faulty equipment' },
+            { key: 'name', label: 'Name of Equipment', ph: 'e.g. Keyboard', required: true, max: 300 },
+            { key: 'code', label: 'Equipment Serial No / Stock Code', ph: 'e.g. ST/P103/2016/E001', max: 120 },
+            { key: 'incident_date', detail: true, label: 'Date of Incident', type: 'date', half: true },
+            { key: 'incident_time', detail: true, label: 'Time of Incident', type: 'time', half: true },
+            { key: 'problem', label: 'Description', ph: 'e.g. Visual inspection reveals that the keyboard…', type: 'textarea', max: 1000 },
+            { key: 'urgency', detail: true, label: 'Urgency Level', type: 'urgency' },
+            { section: 'Action' },
+            { key: 'proposed_action', detail: true, label: 'Action to be taken · Proposed', ph: 'e.g. It is proposed that a new compatible keyboard be purchased…', type: 'textarea', max: 1500 },
+            { key: 'actual_action', detail: true, label: 'Actual action taken by laboratory officer', ph: 'Only if different to the proposed action', type: 'textarea', max: 1500 },
             { key: 'status', label: 'Repair Status', type: 'status' },
-            { key: 'remarks', label: 'Remarks', ph: 'Repair action details', type: 'textarea', max: 2000 },
+            { section: 'Sign-off' },
+            { key: 'reported_by', detail: true, label: 'Reported by (Lab Staff)', ph: 'Full name', max: 120 },
+            { key: 'remarks', label: 'Remark (before repair)', ph: 'Optional', type: 'textarea', max: 2000 },
+            { key: 'after_remarks', detail: true, label: 'Remark (after repair)', ph: 'Optional', type: 'textarea', max: 1000 },
         ],
     },
     writeoff: {
@@ -111,6 +125,31 @@ const MODULES = {
     },
 };
 const MODULE_KEYS = Object.keys(MODULES);
+
+const URGENCY_LEVELS = [
+    { value: 'Urgent', hint: '< 2 weeks' },
+    { value: 'Normal', hint: '< 1 month' },
+    { value: 'Not Urgent', hint: '> 1 month' },
+];
+
+function itemDetails(item) {
+    if (!item || !item.details) return {};
+    if (typeof item.details === 'object') return item.details;
+    try { return JSON.parse(item.details) || {}; } catch { return {}; }
+}
+
+// A new faulty report starts with the reporter's name and the lab's full name from its last report.
+function newItemDetails(module, lab) {
+    if (module !== 'faulty') return {};
+    const last = S.items
+        .filter(i => i.module === 'faulty' && i.lab === lab && itemDetails(i).lab_name)
+        .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0];
+    return {
+        lab_name: last ? itemDetails(last).lab_name : '',
+        reported_by: S.me ? S.me.name : '',
+        incident_date: todayYmd(),
+    };
+}
 
 const STATUS_BADGE = {
     'Pending Repair': 'orange', 'Repaired': 'green', 'Returned': 'blue',
@@ -434,13 +473,13 @@ function confirmDialog(title, message, { okLabel = 'Confirm', danger = false } =
         </div>`).then(v => v === '1');
 }
 
-function promptDialog(title, label, { placeholder = '', okLabel = 'Save', value = '' } = {}) {
+function promptDialog(title, label, { placeholder = '', okLabel = 'Save', value = '', caps = true } = {}) {
     return openModal(`
         <h3>${esc(title)}</h3>
         <form data-form="prompt">
             <div class="field">
                 <label for="prompt-input">${esc(label)}</label>
-                <input type="text" id="prompt-input" placeholder="${esc(placeholder)}" value="${esc(value)}" autocomplete="off" autocapitalize="characters">
+                <input type="text" id="prompt-input" placeholder="${esc(placeholder)}" value="${esc(value)}" autocomplete="off" autocapitalize="${caps ? 'characters' : 'sentences'}">
             </div>
             <div class="sheet-actions">
                 <button type="button" class="pill pill-ghost" data-act="modal-close" data-value="">Cancel</button>
@@ -929,32 +968,49 @@ function renderEdit(module, id) {
         return `<div class="empty-state accent-grey"><div class="empty-icon">${icon('alert')}</div><h3>Record not found</h3><p>It may have been deleted by someone else.</p></div>`;
     }
     const lab = item ? item.lab : S.currentLab;
+    const details = item ? itemDetails(item) : newItemDetails(module, lab);
 
     const fields = m.fields.map(f => {
-        const value = item ? (item[f.key] ?? '') : (f.key === 'reported_date' ? todayYmd() : '');
+        if (f.section) return `<div class="form-section">${esc(f.section)}</div>`;
+        const value = f.detail
+            ? (details[f.key] ?? '')
+            : item ? (item[f.key] ?? '') : (f.key === 'reported_date' ? todayYmd() : '');
         const fid = `f-${f.key}`;
+        const bind = f.detail ? `data-detail="${f.key}"` : `data-field="${f.key}"`;
         const label = `<label for="${fid}">${esc(f.label)}${f.required ? ' <span class="req">*</span>' : ''}</label>`;
         let input;
         if (f.type === 'textarea') {
-            input = `<textarea id="${fid}" data-field="${f.key}" placeholder="${esc(f.ph || '')}" maxlength="${f.max}">${esc(value)}</textarea>`;
-        } else if (f.type === 'date') {
-            input = `<input type="date" id="${fid}" data-field="${f.key}" value="${esc(value)}">`;
+            input = `<textarea id="${fid}" ${bind} placeholder="${esc(f.ph || '')}" maxlength="${f.max}">${esc(value)}</textarea>`;
+        } else if (f.type === 'date' || f.type === 'time') {
+            input = `<input type="${f.type}" id="${fid}" ${bind} value="${esc(value)}">`;
         } else if (f.type === 'status') {
             const current = value || m.statuses[0];
-            input = `<select id="${fid}" data-field="${f.key}">${m.statuses.map(s => `<option value="${esc(s)}" ${s === current ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
+            input = `<select id="${fid}" ${bind}>${m.statuses.map(s => `<option value="${esc(s)}" ${s === current ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
+        } else if (f.type === 'urgency') {
+            const current = URGENCY_LEVELS.findIndex(u => u.value === value);
+            input = `<input type="hidden" id="${fid}" ${bind} value="${esc(value)}">
+                <div class="segmented urgency ${current < 0 ? 'none' : ''}" role="radiogroup" aria-label="Urgency level" style="--idx:${Math.max(0, current)}">
+                    ${URGENCY_LEVELS.map((u, i) => `<button type="button" role="radio" aria-checked="${i === current}" class="${i === current ? 'active' : ''} u-${i}" data-act="urgency" data-value="${esc(u.value)}" data-idx="${i}">
+                        <span>${esc(u.value)}</span><small>${esc(u.hint)}</small></button>`).join('')}
+                </div>`;
         } else {
             const extra = f.key === 'code' ? 'data-input="code-check"' : '';
-            input = `<input type="text" id="${fid}" data-field="${f.key}" placeholder="${esc(f.ph || '')}" value="${esc(value)}" maxlength="${f.max}" ${extra}>`
+            input = `<input type="text" id="${fid}" ${bind} placeholder="${esc(f.ph || '')}" value="${esc(value)}" maxlength="${f.max}" ${extra}>`
                 + (f.key === 'code' ? '<div class="field-warn" id="code-warn"></div>' : '');
         }
-        return `<div class="field">${label}${input}</div>`;
+        return `<div class="field${f.half ? ' half' : ''}">${label}${input}</div>`;
     }).join('');
 
     const labOptions = S.labs.map(l => `<option value="${esc(l.code)}" ${l.code === lab ? 'selected' : ''}>${esc(l.code)}</option>`).join('');
 
     return `
         <div class="photo-card accent-${m.accent}" id="photo-card">${photoInner(item)}</div>
-        <form class="group form-group" data-form="item" novalidate>
+        ${item && module === 'faulty' ? `<div class="report-cta">
+            <span class="row-icon accent-orange">${icon('print')}</span>
+            <span class="grow"><strong>Report on Faulty Equipment</strong><small>TAR/FOET/LAB/01 form, filled from this record</small></span>
+            <button type="button" class="pill pill-tinted pill-sm" data-act="faulty-form" data-id="${esc(item.id)}">Print / PDF</button>
+        </div>` : ''}
+        <form class="group form-group ${module === 'faulty' ? 'form-grid' : ''}" data-form="item" novalidate>
             ${fields}
             <div class="field">
                 <label for="f-lab">Location / Room${item ? ' · change to transfer' : ''}</label>
@@ -1065,6 +1121,9 @@ async function saveItem() {
     const m = MODULES[e.module];
     const data = { module: e.module };
     document.querySelectorAll('[data-field]').forEach(el => { data[el.dataset.field] = el.value.trim(); });
+    const details = {};
+    document.querySelectorAll('[data-detail]').forEach(el => { if (el.value.trim()) details[el.dataset.detail] = el.value.trim(); });
+    if (e.module === 'faulty') data.details = details;
 
     const missing = m.fields.filter(f => f.required && !data[f.key]);
     if (missing.length) {
@@ -1096,6 +1155,10 @@ async function saveItem() {
         saveSnapshot();
         if (existing && existing.lab !== item.lab) toast(`Transferred to ${item.lab}.`, 'success');
         else toast(existing ? 'Changes saved.' : 'Added.', 'success');
+        if (item.module === 'faulty' && S.stack.length > 1) {
+            // popstate closes open sheets, so offer the form once the back navigation has happened.
+            window.addEventListener('popstate', () => setTimeout(() => offerFaultyForm(item), 350), { once: true });
+        }
         back();
     } catch (err) {
         btn.disabled = false;
@@ -1142,8 +1205,7 @@ function rowHtml({ act, iconName, accent, title, sub = '', value = '', danger = 
 
 function renderMore() {
     const isAdmin = S.me.role === 'admin';
-    const theme = localStorage.getItem('ml.theme') || 'system';
-    const themeIdx = { system: 0, light: 1, dark: 2 }[theme] ?? 0;
+    const dark = isDark();
     const initial = esc((S.me.name || '?').trim().charAt(0).toUpperCase());
     return `
         <div class="group" style="margin-top:4px">
@@ -1156,11 +1218,11 @@ function renderMore() {
 
         <div class="section-title"><span>Appearance</span></div>
         <div class="group">
-            <div class="segmented" style="--idx:${themeIdx}">
-                <button data-act="theme" data-theme="system" class="${theme === 'system' ? 'active' : ''}">${icon('auto')} Auto</button>
-                <button data-act="theme" data-theme="light" class="${theme === 'light' ? 'active' : ''}">${icon('sun')} Light</button>
-                <button data-act="theme" data-theme="dark" class="${theme === 'dark' ? 'active' : ''}">${icon('moon')} Dark</button>
-            </div>
+            <button class="row-item" data-act="toggle-dark" role="switch" aria-checked="${dark}">
+                <span class="row-icon accent-${dark ? 'purple' : 'orange'}">${icon(dark ? 'moon' : 'sun')}</span>
+                <span class="row-text"><span class="row-title">Dark mode</span><span class="row-sub">${dark ? 'On' : 'Off'}</span></span>
+                <span class="switch ${dark ? 'on' : ''}" id="dark-switch"></span>
+            </button>
         </div>
 
         <div class="section-title"><span>Data</span></div>
@@ -1168,7 +1230,7 @@ function renderMore() {
             ${rowHtml({ act: 'import', iconName: 'upload', accent: 'green', title: 'Import file', sub: 'Add records from .xlsx, .xls or .csv', attrs: 'data-mode="append"' })}
             ${isAdmin ? rowHtml({ act: 'import', iconName: 'replace', accent: 'orange', title: 'Replace all data', sub: 'Delete everything, then import a file', attrs: 'data-mode="overwrite"' }) : ''}
             ${rowHtml({ act: 'export', iconName: 'download', accent: 'blue', title: 'Export to Excel', sub: 'All labs and modules (.xlsx)' })}
-            ${rowHtml({ act: 'asset-editor', iconName: 'sheet', accent: 'purple', title: 'Edit asset stocklist', sub: 'Edit cells in an .xlsx and download a copy' })}
+            ${rowHtml({ act: 'asset-editor', iconName: 'sheet', accent: 'purple', title: 'Edit asset stocklist', sub: 'Edit cells, add tabs or columns, save as a new .xlsx' })}
             ${rowHtml({ act: 'print', iconName: 'print', accent: 'teal', title: 'Print / PDF report', sub: S.currentLab ? `Full report for ${esc(S.currentLab)}` : 'Choose a lab first', attrs: S.currentLab ? '' : 'disabled' })}
         </div>
 
@@ -1346,14 +1408,31 @@ function renderWorkbookGrid(editor, sheetName) {
     </table>`;
 }
 
+function workbookDirty(editor) {
+    return !!editor && editor.unsaved;
+}
+
+function workbookStatusText(editor) {
+    const parts = [];
+    if (editor.newSheets.length) parts.push(`${editor.newSheets.length} new tab(s)`);
+    parts.push(`${editor.edits.size} cell(s) changed`);
+    if (editor.unsaved) parts.push('not saved yet');
+    else if (editor.savedAs) parts.push(`saved as ${editor.savedAs}`);
+    return parts.join(' · ');
+}
+
+function isNewWorkbookSheet(editor, name) {
+    return editor.newSheets.some(s => s.name === name);
+}
+
 function renderAssetWorkbookEditor() {
     const editor = S.assetWorkbook;
     if (!editor) {
         return `<div class="empty-state accent-purple">
             <div class="empty-icon">${icon('sheet')}</div>
             <h3>Edit an asset stocklist</h3>
-            <p>Open an .xlsx workbook, change existing cells, then download an edited copy. Rows and columns are never added or removed.</p>
-            <p class="muted" style="margin-top:8px">The file stays in this browser. It is not uploaded to MechLab. Sheets, layout, formulas, styles, images and comments are kept.</p>
+            <p>Open an .xlsx workbook to edit cells, add columns, or add tabs for teaching materials and write-offs, then save it as a new file.</p>
+            <p class="muted" style="margin-top:8px">The original file is never changed. Sheets, layout, formulas, styles, images and comments are kept.</p>
             <button class="pill pill-primary" style="margin-top:16px" data-act="asset-open-file">${icon('upload')} Open .xlsx workbook</button>
         </div>`;
     }
@@ -1361,23 +1440,28 @@ function renderAssetWorkbookEditor() {
     const sheet = editor.workbook.Sheets[editor.activeSheet];
     const selectedCell = editor.selectedAddress ? sheet[editor.selectedAddress] : null;
     const sheetTabs = editor.workbook.SheetNames.map(name =>
-        `<button class="chip ${name === editor.activeSheet ? 'active' : ''}" data-act="asset-select-sheet" data-sheet="${esc(name)}" role="tab" aria-selected="${name === editor.activeSheet}">${esc(name)}</button>`
+        `<button class="chip ${name === editor.activeSheet ? 'active' : ''}" data-act="asset-select-sheet" data-sheet="${esc(name)}" role="tab" aria-selected="${name === editor.activeSheet}">${isNewWorkbookSheet(editor, name) ? '<span class="chip-new">New</span>' : ''}${esc(name)}</button>`
     ).join('');
+    const activeIsNew = isNewWorkbookSheet(editor, editor.activeSheet);
     return `<div class="asset-editor">
         <div class="group asset-head">
             <div class="row-item">
                 <span class="row-icon accent-green">${icon('sheet')}</span>
                 <span class="row-text">
                     <span class="row-title" title="${esc(editor.fileName)}">${esc(editor.fileName)}</span>
-                    <span class="row-sub" id="asset-editor-status">${editor.edits.size} cell(s) changed · not saved yet</span>
+                    <span class="row-sub" id="asset-editor-status">${esc(workbookStatusText(editor))}</span>
                 </span>
             </div>
             <div class="asset-actions">
                 <button class="pill pill-ghost pill-sm" data-act="asset-open-file">Open another</button>
-                <button class="pill pill-primary pill-sm" data-act="asset-save">${icon('download')} Download edited .xlsx</button>
+                <button class="pill pill-ghost pill-sm" data-act="asset-add-tab">${icon('plus')} Tab</button>
+                <button class="pill pill-ghost pill-sm" data-act="asset-add-column">${icon('plus')} Column</button>
+                <button class="pill pill-ghost pill-sm" data-act="asset-to-mechlab">${icon('upload')} Add to MechLab</button>
+                <button class="pill pill-primary pill-sm" data-act="asset-save">${icon('download')} Save as new file</button>
             </div>
         </div>
         <div class="chips asset-tabs" role="tablist">${sheetTabs}</div>
+        ${activeIsNew ? `<div class="asset-new-tab-note"><span>New tab · added when you save</span><button class="pill pill-danger pill-sm" data-act="asset-remove-tab">Remove tab</button></div>` : ''}
         <div class="asset-formula-bar">
             <span class="asset-address" id="asset-cell-address">${esc(editor.selectedAddress || '—')}</span>
             <input id="asset-cell-input" type="text" data-input="asset-cell" value="${esc(workbookCellInputValue(selectedCell))}" placeholder="Tap a cell. Formulas start with =" maxlength="10000" ${editor.selectedAddress ? '' : 'disabled'}>
@@ -1390,7 +1474,16 @@ function renderAssetWorkbookEditor() {
 
 function updateWorkbookEditStatus() {
     const status = $('#asset-editor-status');
-    if (status && S.assetWorkbook) status.textContent = `${S.assetWorkbook.edits.size} cell(s) changed · not saved yet`;
+    if (status && S.assetWorkbook) status.textContent = workbookStatusText(S.assetWorkbook);
+}
+
+// A cell that is not in the file yet copies the look (borders, font) of the cell to its left,
+// unless that one is a date, whose number format would turn text or numbers into dates.
+function workbookStyleSource(sheet, address) {
+    const { r, c } = XLSX.utils.decode_cell(address);
+    if (c === 0) return undefined;
+    const left = XLSX.utils.encode_cell({ r, c: c - 1 });
+    return sheet[left] && !workbookCellDate(sheet[left]) ? left : undefined;
 }
 
 function commitWorkbookEditorCell() {
@@ -1399,10 +1492,14 @@ function commitWorkbookEditorCell() {
     if (!editor || !editor.selectedAddress || !input || input.value === editor.selectedInputValue) return true;
     try {
         const sheet = editor.workbook.Sheets[editor.activeSheet];
-        const edit = workbookEditFromInput(input.value, sheet[editor.selectedAddress], editor.workbook);
-        const stored = { address: editor.selectedAddress, ...edit };
-        editor.edits.set(`${editor.activeSheet}!${editor.selectedAddress}`, { sheetName: editor.activeSheet, ...stored });
-        applyWorkbookEditToView(sheet, editor.selectedAddress, edit);
+        const address = editor.selectedAddress;
+        const key = `${editor.activeSheet}!${address}`;
+        const edit = workbookEditFromInput(input.value, sheet[address], editor.workbook);
+        const previous = editor.edits.get(key);
+        const styleFrom = previous ? previous.styleFrom : (sheet[address] ? undefined : workbookStyleSource(sheet, address));
+        editor.edits.set(key, { sheetName: editor.activeSheet, address, ...edit, styleFrom });
+        applyWorkbookEditToView(sheet, address, edit);
+        editor.unsaved = true;
         editor.selectedInputValue = input.value;
         if (editor.selectedElement) {
             const text = workbookCellText(sheet[editor.selectedAddress]);
@@ -1486,6 +1583,10 @@ async function handleAssetWorkbookPicked(e) {
             selectedInputValue: '',
             selectedElement: null,
             edits: new Map(),
+            newSheets: [],
+            columnWidths: {},
+            unsaved: false,
+            savedAs: '',
         };
         if (view().screen !== 'ASSET_EDITOR') go({ screen: 'ASSET_EDITOR' });
         else transition('fade', render);
@@ -1494,41 +1595,298 @@ async function handleAssetWorkbookPicked(e) {
     }
 }
 
-async function saveAssetWorkbook() {
-    const editor = S.assetWorkbook;
-    if (!editor || !commitWorkbookEditorCell()) return;
-    if (!editor.edits.size) {
-        toast('Make at least one cell change before downloading.', 'warn');
-        return;
-    }
+// The original file's bytes with every change applied: new tabs first, then cell edits and column widths.
+async function buildEditedWorkbook(editor) {
     const grouped = {};
     for (const edit of editor.edits.values()) {
         if (!grouped[edit.sheetName]) grouped[edit.sheetName] = [];
         grouped[edit.sheetName].push(edit);
     }
+    return window.MechLabWorkbook.patchWorkbook(editor.buffer, grouped, window.JSZip, {
+        newSheets: editor.newSheets,
+        columnWidths: editor.columnWidths,
+    });
+}
+
+async function saveAssetWorkbook() {
+    const editor = S.assetWorkbook;
+    if (!editor || !commitWorkbookEditorCell()) return;
+    if (!editor.edits.size && !editor.newSheets.length) {
+        toast('Change a cell, or add a tab or column, before saving.', 'warn');
+        return;
+    }
+    const baseName = editor.fileName.replace(/\.xlsx$/i, '').replace(/_(edited|updated)_\d{4}-\d{2}-\d{2}$/, '');
+    let name = await promptDialog('Save as new file', 'File name (the original file is not changed)', {
+        value: `${baseName}_updated_${todayYmd()}`, okLabel: 'Download', caps: false,
+    });
+    if (!name || !name.trim()) return;
+    name = name.trim().replace(/[\\/:*?"<>|]+/g, '_');
+    if (!/\.xlsx$/i.test(name)) name += '.xlsx';
     try {
-        const buffer = await window.MechLabWorkbook.patchWorkbook(editor.buffer, grouped, window.JSZip);
+        const buffer = await buildEditedWorkbook(editor);
         const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
-        const baseName = editor.fileName.replace(/\.xlsx$/i, '');
         link.href = url;
-        link.download = `${baseName}_edited_${todayYmd()}.xlsx`;
+        link.download = name;
         document.body.appendChild(link);
         link.click();
         link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        toast('Edited workbook downloaded as a new file.', 'success');
+        editor.unsaved = false;
+        editor.savedAs = name;
+        updateWorkbookEditStatus();
+        toast(`Saved as "${name}". The original file was not changed.`, 'success');
     } catch (err) {
         toast(`Could not save edited workbook: ${err.message}`, 'error');
     }
 }
 
+// The row that holds the column headings: the first one naming a known heading,
+// otherwise the first row with three or more filled cells.
+function workbookHeaderRow(sheet) {
+    if (!sheet['!ref']) return 0;
+    const range = XLSX.utils.decode_range(sheet['!ref']);
+    let firstFull = null;
+    for (let r = range.s.r; r <= Math.min(range.e.r, range.s.r + 40); r++) {
+        let filled = 0;
+        for (let c = range.s.c; c <= range.e.c; c++) {
+            const t = workbookCellText(sheet[XLSX.utils.encode_cell({ r, c })]).trim().toLowerCase();
+            if (!t) continue;
+            filled++;
+            if (t.includes('description of stock') || t.includes('stock code') || t === 'location' || t === 'item name') return r;
+        }
+        if (filled >= 3 && firstFull === null) firstFull = r;
+    }
+    return firstFull === null ? range.s.r : firstFull;
+}
+
+async function addWorkbookColumn() {
+    const editor = S.assetWorkbook;
+    if (!editor || !commitWorkbookEditorCell()) return;
+    const sheetName = editor.activeSheet;
+    const sheet = editor.workbook.Sheets[sheetName];
+    const range = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : { s: { r: 0, c: 0 }, e: { r: 0, c: -1 } };
+    // The heading goes on the selected cell's row, or on the detected heading row.
+    // The column is always after the last used one, so nothing already in the sheet is overwritten.
+    const headerRow = editor.selectedAddress ? XLSX.utils.decode_cell(editor.selectedAddress).r : workbookHeaderRow(sheet);
+    const col = range.e.c + 1;
+    const address = XLSX.utils.encode_cell({ r: headerRow, c: col });
+    const letter = address.replace(/\d+$/, '');
+
+    const heading = await promptDialog('Add column',
+        `Heading for new column ${letter}, on row ${headerRow + 1}${editor.selectedAddress ? ' (the selected row)' : ''}`,
+        { placeholder: 'e.g. Condition / Remarks / Location', okLabel: 'Add column', caps: false });
+    if (!heading || !heading.trim()) return;
+
+    const edit = { kind: 'string', value: heading.trim().slice(0, 200) };
+    const styleFrom = col > 0 ? XLSX.utils.encode_cell({ r: headerRow, c: col - 1 }) : undefined;
+    editor.edits.set(`${sheetName}!${address}`, { sheetName, address, ...edit, styleFrom: styleFrom && sheet[styleFrom] ? styleFrom : undefined });
+    applyWorkbookEditToView(sheet, address, edit);
+    range.e.c = col;
+    range.e.r = Math.max(range.e.r, headerRow);
+    sheet['!ref'] = XLSX.utils.encode_range(range);
+    (editor.columnWidths[sheetName] ||= {})[col + 1] = Math.min(40, Math.max(14, edit.value.length + 4));
+    editor.unsaved = true;
+    editor.selectedAddress = null;
+    editor.selectedElement = null;
+    editor.selectedInputValue = '';
+    render();
+    const grid = $('#asset-editor-grid');
+    if (grid) grid.scrollTo({ left: grid.scrollWidth, behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
+    const cell = $(`.asset-cell[data-address="${XLSX.utils.encode_cell({ r: headerRow + 1, c: col })}"]`) || $(`.asset-cell[data-address="${address}"]`);
+    if (cell) selectWorkbookCell(cell);
+    toast(`Column ${letter} "${edit.value}" added. Fill in its cells, then save.`, 'success');
+}
+
+// Tabs that match the website's modules. Faulty reports wait for their own format.
+const WORKBOOK_TAB_TEMPLATES = {
+    teaching: {
+        name: 'Teaching Materials', label: 'Teaching Materials (new orders)',
+        head: ['Location', 'Order ID', 'Item Name', 'Quantity / Unit', 'Remarks'],
+        widths: [12, 14, 42, 18, 34],
+        row: i => [i.lab, i.code || '', i.name, i.qty_unit, i.remarks],
+    },
+    writeoff: {
+        name: 'Asset Write Off', label: 'Asset Write Off',
+        head: ['Location', 'Asset Code', 'Equipment / Asset Name', 'Reason for Write Off', 'Status', 'Remarks'],
+        widths: [12, 24, 42, 36, 14, 34],
+        row: i => [i.lab, i.code, i.name, i.reason, i.status, i.remarks],
+    },
+    equipment: {
+        name: 'Equipment List', label: 'Equipment List (all labs in one tab)',
+        head: ['Location', 'Stock Code / Asset No', 'Description of Stock Items', 'Purchase Order No'],
+        widths: [12, 26, 46, 18],
+        row: i => [i.lab, i.code, i.name, i.po_no],
+    },
+};
+
+function workbookLabSheets(editor) {
+    return editor.workbook.SheetNames.filter(n => !isNewWorkbookSheet(editor, n) && isValidLab(n)).map(normalizeLab);
+}
+
+async function addWorkbookTab() {
+    const editor = S.assetWorkbook;
+    if (!editor || !commitWorkbookEditorCell()) return;
+    const existing = new Set(editor.workbook.SheetNames.map(n => n.toLowerCase()));
+    const fileLabs = workbookLabSheets(editor);
+    const typeOptions = Object.entries(WORKBOOK_TAB_TEMPLATES).map(([key, t]) =>
+        `<option value="${key}" ${existing.has(t.name.toLowerCase()) ? 'disabled' : ''}>${esc(t.label)}${existing.has(t.name.toLowerCase()) ? ' (already in file)' : ''}</option>`).join('');
+    const firstFree = Object.entries(WORKBOOK_TAB_TEMPLATES).find(([, t]) => !existing.has(t.name.toLowerCase()));
+
+    const choice = await openModal(`
+        <h3>Add a tab</h3>
+        <div class="sheet-body">The new tab goes after the existing ones. Nothing already in the file is moved or changed.</div>
+        <form data-form="add-tab">
+            <div class="field">
+                <label for="tab-type">Tab</label>
+                <select id="tab-type" data-change="tab-type">
+                    ${typeOptions}
+                    <option value="blank" ${firstFree ? '' : 'selected'}>Blank tab</option>
+                    <option value="faulty" disabled>Faulty Report (format coming soon)</option>
+                </select>
+            </div>
+            <div class="field" id="tab-fill-field">
+                <label for="tab-fill">Fill with</label>
+                <select id="tab-fill">
+                    ${fileLabs.length ? `<option value="file">MechLab records for ${esc(fileLabs.slice(0, 4).join(', '))}${fileLabs.length > 4 ? '…' : ''}</option>` : ''}
+                    <option value="all">MechLab records for all labs</option>
+                    <option value="none">Headings only</option>
+                </select>
+            </div>
+            <div class="field">
+                <label for="tab-name">Tab name</label>
+                <input type="text" id="tab-name" maxlength="31" autocomplete="off" value="${esc(firstFree ? firstFree[1].name : '')}" placeholder="e.g. Notes">
+            </div>
+            <div class="sheet-actions">
+                <button type="button" class="pill pill-ghost" data-act="modal-close" data-value="">Cancel</button>
+                <button type="submit" class="pill pill-primary">Add tab</button>
+            </div>
+        </form>`, { onOpen: root => { if (!firstFree) $('#tab-fill-field', root).classList.add('hidden'); } });
+    if (!choice || typeof choice !== 'object') return;
+
+    const template = WORKBOOK_TAB_TEMPLATES[choice.type];
+    let name;
+    try {
+        name = window.MechLabWorkbook.validateSheetName(choice.name || (template && template.name), editor.workbook.SheetNames);
+    } catch (err) {
+        toast(err.message, 'error');
+        return;
+    }
+
+    let rows = [['']];
+    let widths = [];
+    if (template) {
+        const labs = choice.fill === 'file' ? new Set(fileLabs) : null;
+        const records = choice.fill === 'none' ? [] : S.items
+            .filter(i => i.module === choice.type && (!labs || labs.has(i.lab)))
+            .sort((a, b) => a.lab.localeCompare(b.lab) || a.name.localeCompare(b.name));
+        rows = [template.head, ...records.map(template.row).map(r => r.map(v => v == null ? '' : String(v)))];
+        widths = template.widths;
+    }
+
+    // Borrow the heading and body look of an existing stock list so the new tab matches it.
+    let headerStyleFrom, bodyStyleFrom;
+    for (const sheetName of editor.workbook.SheetNames) {
+        if (isNewWorkbookSheet(editor, sheetName)) continue;
+        const sheet = editor.workbook.Sheets[sheetName];
+        if (!sheet['!ref']) continue;
+        const hr = workbookHeaderRow(sheet);
+        const range = XLSX.utils.decode_range(sheet['!ref']);
+        let col = -1;
+        for (let c = range.s.c; c <= range.e.c && col < 0; c++) {
+            if (workbookCellText(sheet[XLSX.utils.encode_cell({ r: hr, c })]).toLowerCase().includes('description')) col = c;
+        }
+        if (col < 0) continue;
+        headerStyleFrom = { sheet: sheetName, address: XLSX.utils.encode_cell({ r: hr, c: col }) };
+        bodyStyleFrom = { sheet: sheetName, address: XLSX.utils.encode_cell({ r: hr + 1, c: col }) };
+        break;
+    }
+
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = widths.map(wch => ({ wch }));
+    XLSX.utils.book_append_sheet(editor.workbook, ws, name);
+    editor.newSheets.push({ name, rows, widths, headerStyleFrom, bodyStyleFrom });
+    editor.unsaved = true;
+    editor.activeSheet = name;
+    editor.selectedAddress = null;
+    editor.selectedElement = null;
+    editor.selectedInputValue = '';
+    render();
+    const tab = $('.asset-tabs .chip.active');
+    if (tab) tab.scrollIntoView({ inline: 'center', block: 'nearest', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
+    toast(`Tab "${name}" added${rows.length > 1 ? ` with ${rows.length - 1} record(s)` : ''}. Save as a new file to keep it.`, 'success');
+}
+
+async function removeWorkbookTab() {
+    const editor = S.assetWorkbook;
+    if (!editor || !isNewWorkbookSheet(editor, editor.activeSheet)) return;
+    const name = editor.activeSheet;
+    if (!await confirmDialog('Remove new tab?', `"${name}" and anything typed into it will be removed.`, { okLabel: 'Remove tab', danger: true })) return;
+    editor.newSheets = editor.newSheets.filter(s => s.name !== name);
+    editor.workbook.SheetNames = editor.workbook.SheetNames.filter(n => n !== name);
+    delete editor.workbook.Sheets[name];
+    for (const key of [...editor.edits.keys()]) if (editor.edits.get(key).sheetName === name) editor.edits.delete(key);
+    delete editor.columnWidths[name];
+    editor.unsaved = editor.edits.size > 0 || editor.newSheets.length > 0;
+    editor.activeSheet = editor.workbook.SheetNames[0];
+    editor.selectedAddress = null;
+    editor.selectedElement = null;
+    editor.selectedInputValue = '';
+    render();
+}
+
+// Sends the edited workbook (tabs included) through the normal import, which only adds what MechLab lacks.
+async function workbookToMechLab() {
+    const editor = S.assetWorkbook;
+    if (!editor || !commitWorkbookEditorCell()) return;
+    if (S.offline) { toast('You are offline. Connect to the internet to add records.', 'error'); return; }
+    try {
+        const buffer = (editor.edits.size || editor.newSheets.length) ? await buildEditedWorkbook(editor) : editor.buffer;
+        const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
+        await importRows(editor.fileName, parseWorkbook(wb, false), false, { stay: true });
+    } catch (err) {
+        toast(`Could not read the workbook: ${err.message}`, 'error');
+    }
+}
+
+// Light by default; dark only when the user switches it on (saved per device).
+function isDark() {
+    return localStorage.getItem('ml.theme') === 'dark';
+}
+
 function applyTheme() {
-    const t = localStorage.getItem('ml.theme') || 'system';
-    const dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    const dark = isDark();
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#070d14' : '#071827');
+    const btn = $('#theme-btn');
+    if (btn) btn.setAttribute('aria-label', dark ? 'Turn dark mode off' : 'Turn dark mode on');
+}
+
+function toggleDark(fromEl) {
+    const dark = !isDark();
+    localStorage.setItem('ml.theme', dark ? 'dark' : 'light');
+
+    // Flip the Settings switch first so it animates, then change the colours.
+    const sw = $('#dark-switch');
+    if (sw) sw.classList.toggle('on', dark);
+
+    const update = () => {
+        applyTheme();
+        if (view().screen === 'MORE' && S.me) render();
+    };
+    if (!document.startViewTransition || REDUCED_MOTION.matches) { update(); return; }
+
+    const r = fromEl.getBoundingClientRect();
+    const root = document.documentElement;
+    root.style.setProperty('--tx', `${r.left + r.width / 2}px`);
+    root.style.setProperty('--ty', `${r.top + r.height / 2}px`);
+    root.dataset.nav = 'theme';
+    setTimeout(() => {
+        const t = document.startViewTransition(update);
+        t.ready.catch(() => {});
+        t.finished.catch(() => {}).then(() => { if (root.dataset.nav === 'theme') delete root.dataset.nav; });
+    }, sw ? 160 : 0);
 }
 
 /* ---------- Activity log ---------- */
@@ -1603,6 +1961,19 @@ function requireXlsx() {
     return false;
 }
 
+// Faulty report form fields in the Excel export; the import finds them by heading.
+const FAULTY_DETAIL_COLUMNS = [
+    { key: 'lab_name', head: 'Laboratory / Workshop / Centre' },
+    { key: 'ref_no', head: 'Ref No' },
+    { key: 'incident_date', head: 'Incident Date' },
+    { key: 'incident_time', head: 'Incident Time' },
+    { key: 'urgency', head: 'Urgency Level' },
+    { key: 'proposed_action', head: 'Proposed Action' },
+    { key: 'actual_action', head: 'Actual Action Taken' },
+    { key: 'reported_by', head: 'Reported By' },
+    { key: 'after_remarks', head: 'Remark After Repair' },
+];
+
 function exportAll() {
     if (!requireXlsx()) return;
     if (!S.items.length && !S.labs.length) { toast('No records to export.', 'warn'); return; }
@@ -1610,7 +1981,8 @@ function exportAll() {
     const sheets = {
         'Equipment List': [['Location', 'Stock Code / Asset No', 'Description of Stock Items', 'Purchase Order No', 'Last Updated', 'Updated By']],
         'Teaching Materials': [['Location', 'Order ID', 'Item Name', 'Quantity / Unit', 'Remarks', 'Last Updated', 'Updated By']],
-        'Faulty Report': [['Location', 'Stock Code', 'Equipment Name', 'Problem Description', 'Reported Date', 'Repair Status', 'Remarks', 'Last Updated', 'Updated By']],
+        'Faulty Report': [['Location', 'Stock Code', 'Equipment Name', 'Problem Description', 'Reported Date', 'Repair Status', 'Remarks',
+            ...FAULTY_DETAIL_COLUMNS.map(c => c.head), 'Last Updated', 'Updated By']],
         'Asset Write Off': [['Location', 'Asset Code', 'Equipment / Asset Name', 'Reason for Write Off', 'Status', 'Remarks', 'Last Updated', 'Updated By']],
     };
     const sorted = S.items.slice().sort((a, b) => a.lab.localeCompare(b.lab) || a.name.localeCompare(b.name));
@@ -1618,7 +1990,11 @@ function exportAll() {
         const upd = [fmtDateTime(i.updated_at), i.updated_by || ''];
         if (i.module === 'equipment') sheets['Equipment List'].push([i.lab, i.code, i.name, i.po_no, ...upd]);
         if (i.module === 'teaching') sheets['Teaching Materials'].push([i.lab, i.code || i.id.slice(0, 8), i.name, i.qty_unit, i.remarks, ...upd]);
-        if (i.module === 'faulty') sheets['Faulty Report'].push([i.lab, i.code, i.name, i.problem, i.reported_date, i.status, i.remarks, ...upd]);
+        if (i.module === 'faulty') {
+            const d = itemDetails(i);
+            sheets['Faulty Report'].push([i.lab, i.code, i.name, i.problem, i.reported_date, i.status, i.remarks,
+                ...FAULTY_DETAIL_COLUMNS.map(c => d[c.key] || ''), ...upd]);
+        }
         if (i.module === 'writeoff') sheets['Asset Write Off'].push([i.lab, i.code, i.name, i.reason, i.status, i.remarks, ...upd]);
     }
 
@@ -1694,6 +2070,32 @@ function moduleFromText(text) {
     return null;
 }
 
+// Codes made up for rows that had none (by this app or the old one). Such records are matched by name.
+function isGeneratedCode(module, code) {
+    if (module === 'equipment') return /\/EQ-[0-9A-Z]+$/i.test(code);
+    if (module === 'writeoff') return /^AST-[0-9A-Z]{8,}$/i.test(code);
+    return false;
+}
+
+// Identifies "the same record" for the import duplicate check. Keep in step with dedupeKey on the server.
+function dedupeKey(it) {
+    const n = v => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const code = n(it.code);
+    let key;
+    switch (it.module) {
+        case 'equipment':
+        case 'writeoff':
+            key = code && !isGeneratedCode(it.module, code) ? `c:${code}` : `n:${n(it.name)}`;
+            break;
+        case 'teaching':
+            key = `n:${n(it.name)}|${n(it.qty_unit)}`;
+            break;
+        default: // faulty
+            key = `f:${code || n(it.name)}|${n(it.problem)}|${n(it.reported_date)}`;
+    }
+    return `${normalizeLab(it.lab)}|${it.module}|${key}`;
+}
+
 function rowFor(module, lab, f) {
     const r = { module, lab, code: '', name: '', po_no: '', qty_unit: '', problem: '', reported_date: '', status: '', reason: '', remarks: '', ...f };
     if (!r.name) r.name = r.code;
@@ -1723,7 +2125,7 @@ function parseWorkbook(wb, isCSV) {
                 const code = cellStr(c[2]), name = cellStr(c[3]) || code, extra = cellStr(c[4]);
                 if (!name) continue;
                 if (module === 'teaching') rows.push(rowFor(module, lab, { code, name, qty_unit: extra }));
-                else if (module === 'faulty') rows.push(rowFor(module, lab, { code, name, problem: extra || 'Faulty', reported_date: todayYmd() }));
+                else if (module === 'faulty') rows.push(rowFor(module, lab, { code, name, problem: extra || 'Faulty', reported_date: '' }));
                 else if (module === 'writeoff') rows.push(rowFor(module, lab, { code, name, reason: extra || 'Damaged' }));
                 else rows.push(rowFor(module, lab, { code, name, po_no: extra }));
             }
@@ -1733,6 +2135,8 @@ function parseWorkbook(wb, isCSV) {
         const catModule = moduleFromText(title);
         if (catModule && !isValidLab(title)) {
             // Layout A: exported by this app.
+            const heads = (sheetRows[0] || []).map(h => cellStr(h).toLowerCase());
+            const detailCols = FAULTY_DETAIL_COLUMNS.map(c => [c.key, heads.indexOf(c.head.toLowerCase())]).filter(([, i]) => i >= 0);
             sheetRows.forEach((r, idx) => {
                 if (idx === 0 || !r || r.length < 3) return;
                 const lab = normalizeLab(cellStr(r[0]));
@@ -1740,7 +2144,14 @@ function parseWorkbook(wb, isCSV) {
                 const v = r.map(cellStr);
                 if (catModule === 'equipment') rows.push(rowFor('equipment', lab, { code: v[1], name: v[2], po_no: v[3] }));
                 if (catModule === 'teaching') rows.push(rowFor('teaching', lab, { name: v[2], qty_unit: v[3], remarks: v[4] }));
-                if (catModule === 'faulty') rows.push(rowFor('faulty', lab, { code: v[1], name: v[2], problem: v[3], reported_date: toYmd(r[4]), status: v[5], remarks: v[6] }));
+                if (catModule === 'faulty') {
+                    const details = {};
+                    for (const [key, i] of detailCols) {
+                        const val = key === 'incident_date' ? toYmd(r[i]) : v[i];
+                        if (val) details[key] = val;
+                    }
+                    rows.push(rowFor('faulty', lab, { code: v[1], name: v[2], problem: v[3], reported_date: toYmd(r[4]), status: v[5], remarks: v[6], details }));
+                }
                 if (catModule === 'writeoff') rows.push(rowFor('writeoff', lab, { code: v[1], name: v[2], reason: v[3], status: v[4], remarks: v[5] }));
             });
         } else if (isValidLab(title)) {
@@ -1801,40 +2212,78 @@ async function handleImportFile(e) {
         toast('Failed to read file: ' + err.message, 'error');
         return;
     }
+    await importRows(file.name, rows, overwrite);
+}
+
+// Shared by the Import button and the workbook editor's "Add to MechLab".
+// Only records MechLab does not hold yet are added; nothing existing is changed (unless overwrite).
+async function importRows(fileName, rows, overwrite, { stay = false } = {}) {
+    const file = { name: fileName };
     if (!rows.length) {
         toast('No records were found in this file. Check that it is an inventory file.', 'warn');
         return;
     }
 
-    const labCount = new Set(rows.map(r => r.lab)).size;
-    const ok = await confirmDialog(overwrite ? 'Replace all data?' : 'Import file?',
-        `Found ${rows.length} record(s) across ${labCount} lab location(s) in "${file.name}".\n\n` +
-        (overwrite ? 'All existing data will be deleted first.' : 'They will be added to the existing data.'),
-        { okLabel: overwrite ? 'Replace all data' : 'Import', danger: overwrite });
+    // Number each record's occurrences across the whole file, then compare with what MechLab holds.
+    const fileCounts = new Map();
+    for (const r of rows) {
+        const k = dedupeKey(r);
+        r.occ = (fileCounts.get(k) || 0) + 1;
+        fileCounts.set(k, r.occ);
+    }
+    const have = new Map();
+    for (const it of S.items) {
+        const k = dedupeKey(it);
+        have.set(k, (have.get(k) || 0) + 1);
+    }
+    const newRows = overwrite ? rows : rows.filter(r => r.occ > (have.get(dedupeKey(r)) || 0));
+    const labsInFile = [...new Set(rows.map(r => r.lab))];
+    const newLabs = labsInFile.filter(l => !S.labs.some(x => x.code === l));
+
+    if (!overwrite && !newRows.length) {
+        await openModal(`<h3>Already up to date</h3>
+            <div class="sheet-body">All ${rows.length} record(s) in "${esc(file.name)}" are already in MechLab. Nothing to add.</div>
+            <div class="sheet-actions"><button class="pill pill-primary" data-act="modal-close">OK</button></div>`);
+        return;
+    }
+
+    const summary = overwrite
+        ? `Found ${rows.length} record(s) across ${labsInFile.length} lab location(s) in "${file.name}".\n\nAll existing data will be deleted first.`
+        : `"${file.name}" has ${rows.length} record(s) across ${labsInFile.length} lab location(s).\n\n` +
+          `• ${newRows.length} new record(s) will be added\n` +
+          `• ${rows.length - newRows.length} already in MechLab, will be skipped (not changed)` +
+          (newLabs.length ? `\n• New lab location(s): ${newLabs.join(', ')}` : '');
+    const ok = await confirmDialog(overwrite ? 'Replace all data?' : 'Import file?', summary,
+        { okLabel: overwrite ? 'Replace all data' : `Add ${newRows.length} record(s)`, danger: overwrite });
     if (!ok) return;
 
-    openModal(`<h3>Importing…</h3><div class="sheet-body" id="import-status">Uploading 0 / ${rows.length}</div>
+    openModal(`<h3>Importing…</h3><div class="sheet-body" id="import-status">Checking 0 / ${rows.length}</div>
         <div class="progress"><div id="import-bar" style="width:0%"></div></div>`);
-    let imported = 0, skipped = 0;
+    let imported = 0, skipped = 0, duplicates = 0;
     try {
+        // All rows go to the server, which makes the final duplicate check against the live data.
         for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
             const chunk = rows.slice(i, i + CHUNK_SIZE);
             const last = i + CHUNK_SIZE >= rows.length;
             const r = await api('POST', '/api/import', {
                 rows: chunk,
                 clear: overwrite && i === 0,
-                log: last ? { file: file.name, total: imported + chunk.length, overwrite } : undefined,
+                log: last ? { file: file.name, added: imported, existing: duplicates, overwrite } : undefined,
             });
             imported += r.imported;
+            duplicates += r.duplicates || 0;
             skipped += r.skipped;
             const done = Math.min(i + CHUNK_SIZE, rows.length);
             const st = $('#import-status'), bar = $('#import-bar');
-            if (st) st.textContent = `Uploading ${done} / ${rows.length}`;
+            if (st) st.textContent = `Checking ${done} / ${rows.length} · ${imported} added`;
             if (bar) bar.style.width = `${Math.round(done / rows.length * 100)}%`;
         }
         closeModal(null);
         await loadData({ silent: true });
-        toast(`Imported ${imported} record(s)${skipped ? `, skipped ${skipped} invalid row(s)` : ''}.`, 'success');
+        toast(`Added ${imported} new record(s)` +
+            (duplicates ? `, ${duplicates} already existed` : '') +
+            (skipped ? `, ${skipped} invalid row(s) skipped` : '') + '.', 'success');
+        if (stay) return;
         S.stack = [{ screen: 'HOME' }];
         history.replaceState({ d: 1 }, '');
         transition('fade', render);
@@ -1847,6 +2296,131 @@ async function handleImportFile(e) {
 }
 
 /* ---------- Print report ---------- */
+
+function printArea(html) {
+    $('#print-area').innerHTML = html;
+    document.body.classList.add('printing');
+    const done = () => {
+        document.body.classList.remove('printing');
+        $('#print-area').innerHTML = '';
+        window.removeEventListener('afterprint', done);
+    };
+    window.addEventListener('afterprint', done);
+    setTimeout(() => window.print(), 50);
+}
+
+function fmtDmy(ymd) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || '');
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+}
+
+function fmtTime12(hm) {
+    const m = /^(\d{2}):(\d{2})$/.exec(hm || '');
+    if (!m) return '';
+    const h = Number(m[1]);
+    return `${h % 12 || 12}:${m[2]}${h < 12 ? 'am' : 'pm'}`;
+}
+
+// "Report on Faulty Equipment" (TAR/FOET/LAB/01 REV: 01), two landscape A4 pages, filled from a faulty record.
+function faultyFormHtml(item) {
+    const d = itemDetails(item);
+    const t = v => esc(v || '').replace(/\n/g, '<br>');
+    const incident = [fmtDmy(d.incident_date), d.incident_time ? `(${fmtTime12(d.incident_time)})` : ''].filter(Boolean).join(' ');
+    const urgencyBoxes = URGENCY_LEVELS.map(u => `<td class="${d.urgency === u.value ? 'ticked' : ''}"></td>`).join('');
+    const urgencyLabels = URGENCY_LEVELS.map(u => `<td>${esc(u.value)}<br>(${esc(u.hint.replace(/\s/g, ''))})</td>`).join('');
+    const code = '<div class="ff-code">TAR/FOET/LAB/01 REV: 01<br>EFFECTIVE DATE: 1 JANUARY 2023</div>';
+    return `
+    <section class="ff-page">
+        ${code}
+        <div class="ff-title">
+            <b>TUNKU ABDUL RAHMAN UNIVERSITY OF MANAGEMENT AND TECHNOLOGY</b><br>
+            <b>FACULTY OF ENGINEERING AND TECHNOLOGY</b><br>
+            <b><u>Report on Faulty Equipment</u></b>
+        </div>
+        <table class="ff-head">
+            <colgroup><col style="width:29%"><col style="width:47%"><col style="width:11%"><col style="width:13%"></colgroup>
+            <tr><td>NAME OF LABORATORY/WORKSHOP/CENTRE:</td><td class="v">${t(d.lab_name)}</td><td>DATE:</td><td class="v">${fmtDmy(item.reported_date)}</td></tr>
+            <tr><td>VENUE:</td><td class="v">${t(item.lab)}</td><td>REF NO:<br><i>(for Lab use only)</i></td><td class="v">${t(d.ref_no)}</td></tr>
+        </table>
+        <table class="ff-main">
+            <colgroup><col style="width:18%"><col style="width:32%"><col style="width:50%"></colgroup>
+            <tr>
+                <td colspan="2" class="ff-equip">
+                    <b>Details Description on Faulty Equipment: -</b>
+                    <div class="ff-line">Name of Equipment: <span class="v">${t(item.name)}</span></div>
+                    <div class="ff-line ff-gap">Equipment Serial No / Stock code: <span class="v">${t(item.code)}</span></div>
+                </td>
+                <td class="ff-action">
+                    <b>Action to be taken: -</b><br>
+                    <b>Proposed:</b> <span class="ff-small">(by lab officer upon investigation, with assistance from academic staff if necessary)<br>
+                    (for urgent cases, lab officer to escalate to AD or FOET for immediate short-term action)</span>
+                    <div class="v ff-text">${t(d.proposed_action)}</div>
+                    <div class="ff-note">*** attached with requisition and repair quotation for external service purpose</div>
+                </td>
+            </tr>
+            <tr>
+                <td class="ff-label"><b>Date and Time of Incident:</b></td>
+                <td class="v">${esc(incident)}</td>
+                <td rowspan="2" class="ff-actual">
+                    <b>Actual action taken by laboratory officer:</b><br><span class="ff-small">(if different to proposed action)</span>
+                    <div class="v ff-text">${t(d.actual_action)}</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="2" class="ff-desc">
+                    <b>Description: -</b>
+                    <div class="v ff-text">${t(item.problem)}</div>
+                    <div class="ff-urgency">
+                        Urgency Level:
+                        <table><tr class="boxes">${urgencyBoxes}</tr><tr class="labels">${urgencyLabels}</tr></table>
+                    </div>
+                </td>
+            </tr>
+        </table>
+        <table class="ff-sign">
+            <tr><th colspan="2">Before Repair</th><th colspan="2">After Repair</th></tr>
+            <tr><td>Reported by</td><td><b>Verified by</b></td><td><b>Verified by</b></td><td><b>Approved by</b></td></tr>
+            <tr class="blank"><td></td><td></td><td></td><td></td></tr>
+        </table>
+    </section>
+    <section class="ff-page">
+        ${code}
+        <table class="ff-sign2">
+            <tr class="names">
+                <td>Name &amp; Signature:<br><small>(Lab Staff)</small><div class="ff-signer">${t(d.reported_by)}</div><div class="ff-date">Date: ${fmtDmy(item.reported_date)}</div></td>
+                <td>Name &amp; Signature:<br><small>(Lab Officer / Academic Staff)</small><div class="ff-signer"></div><div class="ff-date">Date:</div></td>
+                <td>Name &amp; Signature:<br><small>(Lab Officer / Academic Staff)</small><div class="ff-signer"></div><div class="ff-date">Date:</div></td>
+                <td>Name &amp; Signature:<br><small>(Associate Dean)</small><div class="ff-signer"></div><div class="ff-date">Date:</div></td>
+            </tr>
+            <tr class="remarks">
+                <td colspan="2">Remark:<div class="v ff-text">${t(item.remarks)}</div></td>
+                <td colspan="2">Remark:<div class="v ff-text">${t(d.after_remarks)}</div><div class="ff-attach">***Attached with verification report if applicable***</div></td>
+            </tr>
+        </table>
+    </section>`;
+}
+
+function printFaultyForm(id) {
+    const item = S.items.find(i => i.id === id);
+    if (!item) { toast('Record not found.', 'error'); return; }
+    const prev = document.title;
+    // The browser suggests the page title as the PDF file name.
+    document.title = `Faulty Report ${item.lab} ${item.name} ${fmtDmy(item.reported_date).replace(/\//g, '-')}`.trim();
+    const restore = () => { document.title = prev; window.removeEventListener('afterprint', restore); };
+    window.addEventListener('afterprint', restore);
+    printArea(faultyFormHtml(item));
+}
+
+async function offerFaultyForm(item) {
+    const choice = await openModal(`
+        <h3>Faulty report ready</h3>
+        <div class="sheet-body">The Report on Faulty Equipment form for “${esc(item.name)}” is filled in. Print it, or choose “Save as PDF” in the print window.</div>
+        <div class="sheet-actions">
+            <button class="pill pill-ghost" data-act="modal-close" data-value="">Later</button>
+            <button class="pill pill-primary" data-act="modal-close" data-value="1">${icon('print')} Print / PDF</button>
+        </div>`);
+    if (choice === '1') printFaultyForm(item.id);
+}
 
 function printReport() {
     const lab = S.currentLab;
@@ -1868,14 +2442,7 @@ function printReport() {
         ${table(['#', 'Stock Code', 'Equipment', 'Problem', 'Reported', 'Status', 'Remarks'], n(by('faulty').map(i => [i.code, i.name, i.problem, fmtDate(i.reported_date), i.status, i.remarks])))}
         <h2>Asset Write Off (${by('writeoff').length})</h2>
         ${table(['#', 'Asset Code', 'Asset', 'Reason', 'Status', 'Remarks'], n(by('writeoff').map(i => [i.code, i.name, i.reason, i.status, i.remarks])))}`;
-    document.body.classList.add('printing');
-    const done = () => {
-        document.body.classList.remove('printing');
-        $('#print-area').innerHTML = '';
-        window.removeEventListener('afterprint', done);
-    };
-    window.addEventListener('afterprint', done);
-    setTimeout(() => window.print(), 50);
+    printArea($('#print-area').innerHTML);
 }
 
 /* ---------------- 3D tilt ---------------- */
@@ -1997,20 +2564,21 @@ document.addEventListener('click', async e => {
         case 'delete-item': deleteItem(); break;
 
         case 'logout': logout(); break;
-        case 'theme': {
-            localStorage.setItem('ml.theme', el.dataset.theme);
+        case 'toggle-dark': toggleDark(el); break;
+        case 'faulty-form': printFaultyForm(el.dataset.id); break;
+        case 'urgency': {
             const seg = el.closest('.segmented');
-            seg.style.setProperty('--idx', { system: 0, light: 1, dark: 2 }[el.dataset.theme]);
-            seg.querySelectorAll('button').forEach(b => b.classList.toggle('active', b === el));
-            // Let the thumb slide, then switch colours.
-            setTimeout(() => {
-                if (document.startViewTransition && !REDUCED_MOTION.matches) {
-                    document.documentElement.dataset.nav = 'theme';
-                    const t = document.startViewTransition(applyTheme);
-                    t.ready.catch(() => {});
-                    t.finished.catch(() => {});
-                } else applyTheme();
-            }, 180);
+            const hidden = seg.previousElementSibling;
+            const same = hidden.value === el.dataset.value;
+            hidden.value = same ? '' : el.dataset.value; // tap again to clear
+            seg.classList.toggle('none', same);
+            seg.style.setProperty('--idx', el.dataset.idx);
+            seg.querySelectorAll('button').forEach(b => {
+                const on = !same && b === el;
+                b.classList.toggle('active', on);
+                b.setAttribute('aria-checked', on);
+            });
+            if (S.edit) S.edit.dirty = true;
             break;
         }
 
@@ -2019,14 +2587,18 @@ document.addEventListener('click', async e => {
             if (!S.assetWorkbook) $('#file-input-workbook').click();
             break;
         case 'asset-open-file':
-            if (S.assetWorkbook && S.assetWorkbook.edits.size &&
-                !await confirmDialog('Open another workbook?', 'Unsaved edits in the current workbook will be discarded unless you download them first.', { okLabel: 'Open another file', danger: true })) break;
+            if (workbookDirty(S.assetWorkbook) &&
+                !await confirmDialog('Open another workbook?', 'Unsaved changes in the current workbook will be discarded unless you save them first.', { okLabel: 'Open another file', danger: true })) break;
             $('#file-input-workbook').click();
             break;
         case 'asset-select-sheet': selectWorkbookSheet(el.dataset.sheet); break;
         case 'asset-select-cell': selectWorkbookCell(el); break;
         case 'asset-apply-cell': commitWorkbookEditorCell(); break;
         case 'asset-save': await saveAssetWorkbook(); break;
+        case 'asset-add-tab': await addWorkbookTab(); break;
+        case 'asset-add-column': await addWorkbookColumn(); break;
+        case 'asset-remove-tab': await removeWorkbookTab(); break;
+        case 'asset-to-mechlab': await workbookToMechLab(); break;
 
         case 'import': startImport(el.dataset.mode); break;
         case 'export': exportAll(); break;
@@ -2067,7 +2639,13 @@ document.addEventListener('change', e => {
     if (key === 'list-sort') { S.list.sort = e.target.value; S.list.animate = true; renderListItems(); }
     if (key === 'log-lab') { S.logFilter.lab = e.target.value; renderLogItems(); }
     if (key === 'log-cat') { S.logFilter.category = e.target.value; renderLogItems(); }
-    if (e.target.dataset.field && S.edit) S.edit.dirty = true;
+    if (key === 'tab-type') {
+        const t = WORKBOOK_TAB_TEMPLATES[e.target.value];
+        $('#tab-name').value = t ? t.name : '';
+        $('#tab-fill-field').classList.toggle('hidden', !t);
+        if (!t) $('#tab-name').focus();
+    }
+    if ((e.target.dataset.field || e.target.dataset.detail) && S.edit) S.edit.dirty = true;
 });
 
 document.addEventListener('submit', e => {
@@ -2077,6 +2655,7 @@ document.addEventListener('submit', e => {
     if (form === 'login') submitLogin();
     if (form === 'item') saveItem();
     if (form === 'prompt') closeModal($('#prompt-input').value);
+    if (form === 'add-tab') closeModal({ type: $('#tab-type').value, fill: $('#tab-fill').value, name: $('#tab-name').value.trim() });
 });
 
 $('#file-input-img').addEventListener('change', handleImagePicked);
@@ -2084,7 +2663,6 @@ $('#camera-input-img').addEventListener('change', handleImagePicked);
 $('#file-input-import').addEventListener('change', handleImportFile);
 $('#file-input-workbook').addEventListener('change', handleAssetWorkbookPicked);
 
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 // Keep the dashboard clock ticking and pick up other staff's changes.
 setInterval(() => {
@@ -2132,7 +2710,7 @@ if ('serviceWorker' in navigator) {
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (!hadController || reloaded) return;
-        if ((S.edit && S.edit.dirty) || (S.assetWorkbook && S.assetWorkbook.edits.size)) return; // keep unsaved work
+        if ((S.edit && S.edit.dirty) || workbookDirty(S.assetWorkbook)) return; // keep unsaved work
         reloaded = true;
         location.reload();
     });
