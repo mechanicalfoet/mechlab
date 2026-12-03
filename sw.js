@@ -1,4 +1,4 @@
-const DESTINATION = 'https://mechlab-g5a.pages.dev/';
+const DESTINATION = 'https://mechanicalfoet-mechlab.pages.dev/';
 
 self.addEventListener('install', event => {
     event.waitUntil(self.skipWaiting());
