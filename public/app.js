@@ -6,65 +6,117 @@
    the same records. No inline handlers: all clicks go through data-act.
    ===================================================================== */
 
-const APP_VERSION = '7.0.0';
+const APP_VERSION = '7.1.0';
 const CHUNK_SIZE = 300;          // rows per import request
 const AUTO_SYNC_MS = 60_000;     // refresh shared data this often while visible
+const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/* ---------------- Icons (simple stroke SVGs) ---------------- */
+
+const ICON_PATHS = {
+    equipment: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+    teaching: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5V5.5"/><path d="M8.5 7.5h7M8.5 11h5"/>',
+    faulty: '<path d="M14.7 6.3a4 4 0 0 0 5 5l-9.2 9.2a2.1 2.1 0 0 1-3-3z"/><path d="M14.7 6.3L17.5 3.5l3 3-2.8 2.8"/>',
+    writeoff: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    chevron: '<path d="M9 6l6 6-6 6"/>',
+    down: '<path d="M6 9l6 6 6-6"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>',
+    camera: '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.3l1.5-2.5h5.4L16.2 7h2.3A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.3"/>',
+    image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="M20.5 15.5l-4.5-4.5-8.5 8.5"/>',
+    trash: '<path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l.9 12.1A1.5 1.5 0 0 0 8.9 20.5h6.2a1.5 1.5 0 0 0 1.5-1.4L17.5 7"/>',
+    upload: '<path d="M12 15.5V4"/><path d="M7.5 8.5L12 4l4.5 4.5"/><path d="M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15"/>',
+    replace: '<path d="M4 12a8 8 0 0 1 13.7-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.7L4 15.5"/><path d="M4 20v-4.5h4.5"/>',
+    download: '<path d="M12 4v11.5"/><path d="M7.5 11L12 15.5l4.5-4.5"/><path d="M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15"/>',
+    print: '<path d="M7 9V3.5h10V9"/><rect x="3.5" y="9" width="17" height="8" rx="2"/><path d="M7 14h10v6.5H7z"/>',
+    history: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/>',
+    logout: '<path d="M14.5 4H18a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 18 20h-3.5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/>',
+    pin: '<path d="M12 21s6.5-5.8 6.5-11A6.5 6.5 0 0 0 5.5 10c0 5.2 6.5 11 6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+    moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+    auto: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>',
+    info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><path d="M12 7.6v.1"/>',
+    alert: '<path d="M12 3.5l9 16H3z"/><path d="M12 10v4.5"/><path d="M12 17.4v.1"/>',
+    building: '<path d="M4 20.5V6l8-3 8 3v14.5"/><path d="M2.5 20.5h19"/><path d="M9 20.5V15h6v5.5"/><path d="M8.5 9.5h1M14.5 9.5h1"/>',
+    db: '<ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6"/><path d="M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/>',
+    sheet: '<rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M3.5 9h17M3.5 14.5h17M9 9v11.5"/>',
+};
+const icon = (name, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}" aria-hidden="true">${ICON_PATHS[name] || ''}</svg>`;
+
+// Builds a gear outline (evenodd, with a centre hole) for the 3D gear.
+function gearPath(teeth = 10, rOuter = 47, rRoot = 38, rHole = 15) {
+    const pts = [];
+    const step = (Math.PI * 2) / teeth;
+    for (let i = 0; i < teeth; i++) {
+        const a = i * step;
+        pts.push([rRoot, a], [rOuter, a + step * 0.12], [rOuter, a + step * 0.42], [rRoot, a + step * 0.54]);
+    }
+    const p = pts.map(([r, a], i) => `${i ? 'L' : 'M'}${(50 + r * Math.cos(a)).toFixed(2)} ${(50 + r * Math.sin(a)).toFixed(2)}`).join(' ');
+    return `${p} Z M${50 + rHole} 50 A${rHole} ${rHole} 0 1 0 ${50 - rHole} 50 A${rHole} ${rHole} 0 1 0 ${50 + rHole} 50 Z`;
+}
+const GEAR_D = gearPath();
+function gear3d(extraClass = '') {
+    const layers = Array.from({ length: 8 }, (_, i) =>
+        `<svg class="gear3d-layer" style="--i:${i}" viewBox="0 0 100 100"><path fill-rule="evenodd" d="${GEAR_D}"/></svg>`).join('');
+    return `<div class="gear3d ${extraClass}" aria-hidden="true"><div class="gear3d-inner">${layers}</div></div>`;
+}
+
+/* ---------------- Modules ---------------- */
 
 const MODULES = {
     equipment: {
-        key: 'equipment', label: 'Equipment List', short: 'Equipment', icon: '⚙️', accent: 'green',
-        desc: 'Lab equipment & apparatus', addLabel: '＋ Add Equipment', requireCode: true,
+        key: 'equipment', label: 'Equipment List', short: 'Equipment', accent: 'green',
+        desc: 'Lab equipment & apparatus', requireCode: true,
         fields: [
-            { key: 'code', label: '📦 Stock List Number / Equipment Code', ph: 'e.g. ST/P103/2010/E001', required: true, max: 120 },
-            { key: 'name', label: '⚙ Equipment Name', ph: 'e.g. Governors Apparatus', required: true, max: 300 },
-            { key: 'po_no', label: '📄 Purchase Order No', ph: 'e.g. 56868A', max: 120 },
+            { key: 'code', label: 'Stock List Number / Equipment Code', ph: 'e.g. ST/P103/2010/E001', required: true, max: 120 },
+            { key: 'name', label: 'Equipment Name', ph: 'e.g. Governors Apparatus', required: true, max: 300 },
+            { key: 'po_no', label: 'Purchase Order No', ph: 'e.g. 56868A', max: 120 },
         ],
     },
     teaching: {
-        key: 'teaching', label: 'Teaching Materials', short: 'Teaching', icon: '📚', accent: 'purple',
-        desc: 'Teaching materials to order', addLabel: '＋ Add Teaching Material Order',
+        key: 'teaching', label: 'Teaching Materials', short: 'Teaching Material', accent: 'purple',
+        desc: 'Materials to order',
         fields: [
-            { key: 'name', label: '📚 Teaching Material Item Name', ph: 'e.g. Marker Pen / Dust Bin', required: true, max: 300 },
-            { key: 'qty_unit', label: '🔢 Quantity / Unit', ph: 'e.g. 5 boxes / 2 units', required: true, max: 120 },
-            { key: 'remarks', label: '📝 Additional Remarks', ph: 'Enter additional remarks', type: 'textarea', max: 2000 },
+            { key: 'name', label: 'Item Name', ph: 'e.g. Marker Pen / Dust Bin', required: true, max: 300 },
+            { key: 'qty_unit', label: 'Quantity / Unit', ph: 'e.g. 5 boxes / 2 units', required: true, max: 120 },
+            { key: 'remarks', label: 'Remarks', ph: 'Additional remarks', type: 'textarea', max: 2000 },
         ],
     },
     faulty: {
-        key: 'faulty', label: 'Faulty / Repair', short: 'Faulty', icon: '🔧', accent: 'orange',
-        desc: 'Report & track issues', addLabel: '＋ Add Faulty Report',
+        key: 'faulty', label: 'Faulty / Repair', short: 'Faulty Report', accent: 'orange',
+        desc: 'Report & track issues',
         statuses: ['Pending Repair', 'Repaired', 'Returned'],
         fields: [
-            { key: 'code', label: '📦 Stock List Number / Equipment Code', ph: 'e.g. ST/P103/2015/E001', max: 120 },
-            { key: 'name', label: '⚙ Equipment Name', ph: 'e.g. Lathe Machine', required: true, max: 300 },
-            { key: 'problem', label: '🔧 Problem Description', ph: 'e.g. Abnormal motor noise', type: 'textarea', max: 1000 },
-            { key: 'reported_date', label: '📅 Reported Date', type: 'date' },
-            { key: 'status', label: '📌 Repair Status', type: 'status' },
-            { key: 'remarks', label: '📝 Additional Remarks', ph: 'Enter repair action details', type: 'textarea', max: 2000 },
+            { key: 'code', label: 'Stock List Number / Equipment Code', ph: 'e.g. ST/P103/2015/E001', max: 120 },
+            { key: 'name', label: 'Equipment Name', ph: 'e.g. Lathe Machine', required: true, max: 300 },
+            { key: 'problem', label: 'Problem Description', ph: 'e.g. Abnormal motor noise', type: 'textarea', max: 1000 },
+            { key: 'reported_date', label: 'Reported Date', type: 'date' },
+            { key: 'status', label: 'Repair Status', type: 'status' },
+            { key: 'remarks', label: 'Remarks', ph: 'Repair action details', type: 'textarea', max: 2000 },
         ],
     },
     writeoff: {
-        key: 'writeoff', label: 'Asset Write Off', short: 'Write Off', icon: '🗑️', accent: 'red',
-        desc: 'List & disposal status', addLabel: '＋ Add Write Off Proposal', requireCode: true,
+        key: 'writeoff', label: 'Asset Write Off', short: 'Write Off', accent: 'red',
+        desc: 'Disposal & approval', requireCode: true,
         statuses: ['Pending', 'Approved', 'Not Approved'],
         fields: [
-            { key: 'code', label: '📦 Stock List Number / Asset Code', ph: 'e.g. AST-001', required: true, max: 120 },
-            { key: 'name', label: '⚙ Equipment / Asset Name', ph: 'e.g. Hydraulic Pump', required: true, max: 300 },
-            { key: 'reason', label: '🗑 Reason for Write Off', ph: 'e.g. Beyond economic repair', type: 'textarea', max: 1000 },
-            { key: 'status', label: '📌 Write Off Status', type: 'status' },
-            { key: 'remarks', label: '📝 Additional Remarks', ph: 'Enter disposal approval notes', type: 'textarea', max: 2000 },
+            { key: 'code', label: 'Stock List Number / Asset Code', ph: 'e.g. AST-001', required: true, max: 120 },
+            { key: 'name', label: 'Equipment / Asset Name', ph: 'e.g. Hydraulic Pump', required: true, max: 300 },
+            { key: 'reason', label: 'Reason for Write Off', ph: 'e.g. Beyond economic repair', type: 'textarea', max: 1000 },
+            { key: 'status', label: 'Write Off Status', type: 'status' },
+            { key: 'remarks', label: 'Remarks', ph: 'Disposal approval notes', type: 'textarea', max: 2000 },
         ],
     },
 };
 const MODULE_KEYS = Object.keys(MODULES);
-const CATEGORY_TO_MODULE = {
-    'Equipment List': 'equipment', 'Teaching Materials': 'teaching', 'Faulty Report': 'faulty', 'Asset Write Off': 'writeoff',
-};
 
 const STATUS_BADGE = {
     'Pending Repair': 'orange', 'Repaired': 'green', 'Returned': 'blue',
     'Pending': 'orange', 'Approved': 'green', 'Not Approved': 'red',
 };
-const ACTION_BADGE = {
+const ACTION_COLOR = {
     ADDED: 'green', UPDATED: 'blue', DELETED: 'red', BULK_DELETE: 'red', TRANSFERRED: 'purple',
     IMPORTED: 'blue', CLEARED: 'red',
 };
@@ -83,13 +135,15 @@ const S = {
     logs: null,
     currentLab: localStorage.getItem('ml.currentLab') || '',
     stack: [{ screen: 'HOME' }],
-    list: { q: '', status: 'all', sort: 'name', selected: new Set() },
+    list: { q: '', status: 'all', sort: 'name', selected: new Set(), selecting: false },
     search: { q: '' },
     logFilter: { lab: 'all', category: 'all', q: '' },
     edit: null,
+    assetWorkbook: null,
     offline: false,
     lastSync: 0,
     syncing: false,
+    shownCounts: {},
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -160,7 +214,7 @@ async function api(method, path, body) {
     if (!res.ok) {
         const err = new Error((data && data.error) || `Request failed (${res.status}).`);
         err.status = res.status;
-        if (res.status === 401 && path !== '/api/login') {
+        if (res.status === 401 && path !== '/api/login' && path !== '/api/me') {
             S.me = null;
             renderLogin('Your session has ended. Please sign in again.');
         }
@@ -229,14 +283,35 @@ function setCurrentLab(code) {
     localStorage.setItem('ml.currentLab', code);
 }
 
+/* ---------------- Page transitions ---------------- */
+
+// Runs a DOM update as an animated page change: native-style push / pop.
+function transition(dir, update) {
+    document.documentElement.dataset.nav = dir;
+    if (document.startViewTransition && !REDUCED_MOTION.matches) {
+        const t = document.startViewTransition(update);
+        // A newer navigation can cut this one short; the DOM update still runs, so ignore that.
+        t.ready.catch(() => {});
+        t.finished.catch(() => {});
+        return;
+    }
+    update();
+    const main = $('#app-content');
+    main.classList.remove('enter-forward', 'enter-back', 'enter-fade');
+    void main.offsetWidth;
+    main.classList.add(dir === 'back' ? 'enter-back' : dir === 'fade' ? 'enter-fade' : 'enter-forward');
+}
+
 /* ---------------- Navigation (Android back button works) ---------------- */
 
-function go(next) {
-    S.stack.push(next);
-    history.pushState({ d: S.stack.length }, '');
-    onEnterView();
-    render();
-    window.scrollTo(0, 0);
+function go(next, dir = 'forward') {
+    transition(dir, () => {
+        S.stack.push(next);
+        history.pushState({ d: S.stack.length }, '');
+        onEnterView();
+        render();
+        window.scrollTo(0, 0);
+    });
 }
 
 function back() {
@@ -246,11 +321,13 @@ function back() {
 window.addEventListener('popstate', e => {
     const depth = (e.state && e.state.d) || 1;
     if (depth < S.stack.length) {
-        S.stack.length = Math.max(depth, 1);
-        closeModal(null);
-        onEnterView();
-        render();
-        window.scrollTo(0, 0);
+        closeModal(null, false);
+        transition(S.pendingTab ? 'fade' : 'back', () => {
+            S.stack.length = Math.max(depth, 1);
+            onEnterView();
+            render();
+            window.scrollTo(0, 0);
+        });
     } else if (depth > S.stack.length) {
         // Forward navigation has no view to show: return to where we were.
         history.go(S.stack.length - depth);
@@ -260,21 +337,27 @@ window.addEventListener('popstate', e => {
 function goTab(tab) {
     const extra = S.stack.length - 1;
     if (tab === 'HOME') {
-        if (extra > 0) history.go(-extra);
-        else render();
+        if (extra > 0) {
+            S.pendingTab = true;
+            history.go(-extra);
+            setTimeout(() => { S.pendingTab = false; }, 400);
+        } else {
+            render();
+        }
         return;
     }
     if (view().screen === tab) return;
     // Tabs sit directly on top of the dashboard.
     if (extra > 0) {
+        S.pendingTab = true;
         const onPop = () => {
             window.removeEventListener('popstate', onPop);
-            setTimeout(() => go({ screen: tab }), 0);
+            setTimeout(() => { S.pendingTab = false; go({ screen: tab }, 'fade'); }, 0);
         };
         window.addEventListener('popstate', onPop);
         history.go(-extra);
     } else {
-        go({ screen: tab });
+        go({ screen: tab }, 'fade');
     }
 }
 
@@ -283,9 +366,11 @@ function onEnterView() {
     const v = view();
     if (v.screen === 'LIST') {
         if (S.list.module !== v.module || S.list.lab !== S.currentLab) {
-            S.list = { module: v.module, lab: S.currentLab, q: '', status: 'all', sort: S.list.sort || 'name', selected: new Set() };
+            S.list = { module: v.module, lab: S.currentLab, q: '', status: 'all', sort: S.list.sort || 'name' };
         }
         S.list.selected = new Set();
+        S.list.selecting = false;
+        S.list.animate = true;
     }
     if (v.screen === 'EDIT') {
         // Fresh state on every visit, so an image picked for one item never leaks into another.
@@ -296,29 +381,42 @@ function onEnterView() {
     if (v.screen === 'LOGS') loadLogs();
 }
 
-/* ---------------- Toast & modal ---------------- */
+/* ---------------- Toast & sheet ---------------- */
 
 function toast(msg, type = '') {
     const el = document.createElement('div');
     el.className = `toast ${type}`;
-    el.textContent = msg;
-    $('#toast-root').appendChild(el);
-    setTimeout(() => el.remove(), type === 'error' ? 5000 : 2800);
+    const ic = type === 'success' ? 'check' : (type === 'error' || type === 'warn') ? 'alert' : 'info';
+    el.innerHTML = `${icon(ic)}<span></span>`;
+    el.querySelector('span').textContent = msg;
+    const root = $('#toast-root');
+    root.appendChild(el);
+    while (root.children.length > 3) root.firstChild.remove();
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, type === 'error' ? 5000 : 2600);
 }
 
 let modalResolve = null;
 
 function openModal(html, { onOpen } = {}) {
-    closeModal(null);
+    closeModal(null, false);
     const root = $('#modal-root');
-    root.innerHTML = `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
+    root.innerHTML = `<div class="sheet-backdrop" data-act="modal-backdrop"><div class="sheet" role="dialog" aria-modal="true"><div class="sheet-grabber"></div>${html}</div></div>`;
     if (onOpen) onOpen(root);
     return new Promise(resolve => { modalResolve = resolve; });
 }
 
-function closeModal(value) {
+function closeModal(value, animate = true) {
     const root = $('#modal-root');
-    if (root) root.innerHTML = '';
+    const backdrop = root && root.firstElementChild;
+    if (backdrop) {
+        if (animate && !REDUCED_MOTION.matches) {
+            backdrop.classList.add('closing');
+            backdrop.removeAttribute('data-act');
+            setTimeout(() => { if (backdrop.parentNode) backdrop.remove(); }, 220);
+        } else {
+            root.innerHTML = '';
+        }
+    }
     if (modalResolve) {
         const r = modalResolve;
         modalResolve = null;
@@ -329,10 +427,10 @@ function closeModal(value) {
 function confirmDialog(title, message, { okLabel = 'Confirm', danger = false } = {}) {
     return openModal(`
         <h3>${esc(title)}</h3>
-        <div class="modal-body">${esc(message)}</div>
-        <div class="modal-actions">
-            <button class="btn btn-outline" data-act="modal-close" data-value="0">Cancel</button>
-            <button class="btn ${danger ? 'btn-red' : 'btn-blue'}" data-act="modal-close" data-value="1">${esc(okLabel)}</button>
+        <div class="sheet-body">${esc(message)}</div>
+        <div class="sheet-actions">
+            <button class="pill pill-ghost" data-act="modal-close" data-value="0">Cancel</button>
+            <button class="pill ${danger ? 'pill-danger' : 'pill-primary'}" data-act="modal-close" data-value="1">${esc(okLabel)}</button>
         </div>`).then(v => v === '1');
 }
 
@@ -340,16 +438,21 @@ function promptDialog(title, label, { placeholder = '', okLabel = 'Save', value 
     return openModal(`
         <h3>${esc(title)}</h3>
         <form data-form="prompt">
-            <label class="field-label" for="prompt-input">${esc(label)}</label>
-            <input type="text" id="prompt-input" placeholder="${esc(placeholder)}" value="${esc(value)}" autocomplete="off">
-            <div class="modal-actions">
-                <button type="button" class="btn btn-outline" data-act="modal-close" data-value="">Cancel</button>
-                <button type="submit" class="btn btn-green">${esc(okLabel)}</button>
+            <div class="field">
+                <label for="prompt-input">${esc(label)}</label>
+                <input type="text" id="prompt-input" placeholder="${esc(placeholder)}" value="${esc(value)}" autocomplete="off" autocapitalize="characters">
             </div>
-        </form>`, { onOpen: root => setTimeout(() => $('#prompt-input', root).focus(), 50) });
+            <div class="sheet-actions">
+                <button type="button" class="pill pill-ghost" data-act="modal-close" data-value="">Cancel</button>
+                <button type="submit" class="pill pill-primary">${esc(okLabel)}</button>
+            </div>
+        </form>`, { onOpen: root => setTimeout(() => $('#prompt-input', root).focus(), 80) });
 }
 
 /* ---------------- Rendering ---------------- */
+
+const TABS = { HOME: 0, SEARCH: 1, MORE: 2 };
+const MORE_SCREENS = ['MORE', 'LOGS', 'ASSET_EDITOR'];
 
 function render() {
     if (!S.me) return renderLogin();
@@ -358,35 +461,50 @@ function render() {
     $('#tab-bar').classList.remove('hidden');
     $('#sync-btn').classList.remove('hidden');
     $('#back-btn').classList.toggle('hidden', S.stack.length <= 1);
-    $('#header-title').textContent = screenTitle(v);
+    setTitle(screenTitle(v));
 
-    const tab = ['SEARCH', 'MORE', 'LOGS'].includes(v.screen) ? (v.screen === 'LOGS' ? 'MORE' : v.screen) : 'HOME';
+    const tab = v.screen === 'SEARCH' ? 'SEARCH' : MORE_SCREENS.includes(v.screen) ? 'MORE' : 'HOME';
+    $('#tab-bar').style.setProperty('--tab', TABS[tab]);
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
 
+    let fab = '';
     switch (v.screen) {
-        case 'HOME': content.innerHTML = renderHome(); break;
-        case 'LIST': content.innerHTML = renderList(v.module); renderListItems(); break;
+        case 'HOME': content.innerHTML = renderHome(); runCountUps(); break;
+        case 'LIST': content.innerHTML = renderList(v.module); renderListItems(); fab = listFab(); break;
         case 'EDIT': content.innerHTML = renderEdit(v.module, v.id); break;
         case 'SEARCH': content.innerHTML = renderSearch(); renderSearchResults(); break;
         case 'MORE': content.innerHTML = renderMore(); break;
         case 'LOGS': content.innerHTML = renderLogs(); renderLogItems(); break;
+        case 'ASSET_EDITOR': content.innerHTML = renderAssetWorkbookEditor(); break;
         default: content.innerHTML = renderHome();
     }
+    $('#fab-root').innerHTML = fab;
+}
+
+function setTitle(text) {
+    const h = $('#header-title');
+    if (h.textContent === text) return;
+    h.textContent = text;
+    // Restart the small title animation.
+    h.style.animation = 'none';
+    void h.offsetWidth;
+    h.style.animation = '';
 }
 
 function screenTitle(v) {
     const m = MODULES[v.module];
     switch (v.screen) {
-        case 'HOME': return 'Mechanical Lab';
+        case 'HOME': return 'MechLab';
         case 'LIST': return `${m.label} · ${S.currentLab}`;
         case 'EDIT': {
             const item = v.id && S.items.find(i => i.id === v.id);
-            return item ? `Edit ${m.short} · ${item.lab}` : `Add ${m.short} · ${S.currentLab}`;
+            return item ? `${m.short} · ${item.lab}` : `New ${m.short}`;
         }
-        case 'SEARCH': return 'Search All Labs';
-        case 'MORE': return 'More Options';
-        case 'LOGS': return 'Activity Logs';
-        default: return 'Mechanical Lab';
+        case 'SEARCH': return 'Search';
+        case 'MORE': return 'Settings';
+        case 'LOGS': return 'Activity';
+        case 'ASSET_EDITOR': return 'Stocklist Editor';
+        default: return 'MechLab';
     }
 }
 
@@ -396,34 +514,43 @@ function renderLogin(message = '') {
     $('#tab-bar').classList.add('hidden');
     $('#sync-btn').classList.add('hidden');
     $('#back-btn').classList.add('hidden');
-    $('#header-title').textContent = 'Mechanical Lab';
+    $('#fab-root').innerHTML = '';
+    setTitle('MechLab');
     const savedName = localStorage.getItem('ml.name') || '';
     $('#app-content').innerHTML = `
         <div class="login-wrap">
-            <div class="card">
-                <img src="/icons/icon-192.png" alt="" class="login-logo">
-                <h2>MechLab Inventory</h2>
-                <p class="muted">Sign in to manage lab equipment, teaching materials, repairs and write-offs.</p>
-                <form data-form="login">
-                    <label class="field-label" for="login-name">Your name</label>
+            ${gear3d('small')}
+            <h2>MechLab Inventory</h2>
+            <p class="lead">Equipment, teaching materials, repairs and write-offs for every lab, in one place.</p>
+            <form class="group login-card" data-form="login">
+                <div class="field">
+                    <label for="login-name">Your name</label>
                     <input type="text" id="login-name" autocomplete="name" placeholder="e.g. Aminah" value="${esc(savedName)}" maxlength="40" required>
-                    <label class="field-label" for="login-password">Team password</label>
+                </div>
+                <div class="field">
+                    <label for="login-password">Team password</label>
                     <input type="password" id="login-password" autocomplete="current-password" required>
-                    <div class="form-error" id="login-error">${esc(message)}</div>
-                    <button type="submit" class="btn btn-blue" id="login-submit">Sign in</button>
-                </form>
-            </div>
-            <p class="muted text-center">Your name is recorded in the activity log for every change you make.</p>
+                </div>
+                <div class="form-error" id="login-error">${esc(message)}</div>
+                <button type="submit" class="btn-block" id="login-submit">Sign in</button>
+            </form>
+            <p class="muted" style="margin-top:14px">Your name is recorded in the activity log for every change you make.</p>
         </div>`;
-    setTimeout(() => $(savedName ? '#login-password' : '#login-name')?.focus(), 50);
+    setTimeout(() => $(savedName ? '#login-password' : '#login-name')?.focus(), 60);
+}
+
+function showLoginError(text) {
+    const errEl = $('#login-error');
+    errEl.textContent = '';
+    void errEl.offsetWidth; // restart the shake animation
+    errEl.textContent = text;
 }
 
 async function submitLogin() {
     const name = $('#login-name').value.trim();
     const password = $('#login-password').value;
-    const errEl = $('#login-error');
     const btn = $('#login-submit');
-    if (!name) { errEl.textContent = 'Please enter your name.'; return; }
+    if (!name) { showLoginError('Please enter your name.'); return; }
     btn.disabled = true;
     btn.textContent = 'Signing in…';
     try {
@@ -431,14 +558,14 @@ async function submitLogin() {
         localStorage.setItem('ml.name', name);
         await startApp();
     } catch (e) {
-        errEl.textContent = e.message;
+        showLoginError(e.message);
         btn.disabled = false;
         btn.textContent = 'Sign in';
     }
 }
 
 async function logout() {
-    if (!await confirmDialog('Sign out?', 'You will need the team password to sign in again.', { okLabel: 'Sign out' })) return;
+    if (!await confirmDialog('Sign out?', 'You will need the team password to sign in again.', { okLabel: 'Sign out', danger: true })) return;
     try { await api('POST', '/api/logout', {}); } catch { /* signing out locally anyway */ }
     S.me = null;
     S.items = [];
@@ -446,7 +573,7 @@ async function logout() {
     localStorage.removeItem('ml.snapshot');
     S.stack = [{ screen: 'HOME' }];
     history.replaceState({ d: 1 }, '');
-    renderLogin();
+    transition('fade', () => renderLogin());
 }
 
 /* ---------- Dashboard ---------- */
@@ -455,69 +582,108 @@ function itemsFor(lab, module) {
     return S.items.filter(i => i.lab === lab && (!module || i.module === module));
 }
 
-function renderHome() {
-    const labs = S.labs.map(l => l.code);
-    const lab = S.currentLab;
-    const isAdmin = S.me.role === 'admin';
+function clockText() {
+    return new Date().toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
 
+function renderHome() {
+    const lab = S.currentLab;
     const hour = new Date().getHours();
     const greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
 
-    const tiles = MODULE_KEYS.map(k => {
+    const tiles = MODULE_KEYS.map((k, idx) => {
         const m = MODULES[k];
         const list = itemsFor(lab, k);
         let sub = esc(m.desc);
         if (k === 'faulty') {
-            const pending = list.filter(i => i.status === 'Pending Repair').length;
-            sub = pending ? `<strong>${pending}</strong> pending repair` : 'No pending repairs';
+            const n = list.filter(i => i.status === 'Pending Repair').length;
+            sub = n ? `<b>${n}</b> pending repair` : 'All repaired';
         } else if (k === 'writeoff') {
-            const pending = list.filter(i => i.status === 'Pending').length;
-            sub = pending ? `<strong>${pending}</strong> awaiting approval` : 'Nothing awaiting approval';
+            const n = list.filter(i => i.status === 'Pending').length;
+            sub = n ? `<b>${n}</b> awaiting approval` : 'Nothing pending';
         }
         return `
-            <button class="tile accent-${m.accent}" data-act="open-list" data-module="${k}">
-                <div class="tile-icon">${m.icon}</div>
-                <div class="tile-count">${list.length}</div>
+            <button class="tile tilt accent-${m.accent}" style="--d:${idx}" data-act="open-list" data-module="${k}">
+                <div class="tile-top"><span class="tile-icon">${icon(k)}</span>${icon('chevron', 'chev')}</div>
+                <div class="tile-count" data-count="${list.length}" data-count-key="${esc(lab)}:${k}">${list.length}</div>
                 <div class="tile-label">${esc(m.label)}</div>
                 <div class="tile-sub">${sub}</div>
             </button>`;
     }).join('');
 
     const totalEq = S.items.filter(i => i.module === 'equipment').length;
-    const totalRepair = S.items.filter(i => i.module === 'faulty' && i.status === 'Pending Repair').length;
-    const totalWo = S.items.filter(i => i.module === 'writeoff' && i.status === 'Pending').length;
+    const pending = S.items.filter(i => (i.module === 'faulty' && i.status === 'Pending Repair') || (i.module === 'writeoff' && i.status === 'Pending')).length;
 
     return `
-        <div class="hello">
-            <h2>${greet}, ${esc(S.me.name)} 👋</h2>
-            <p id="clock-display">${esc(new Date().toLocaleString())}</p>
-        </div>
+        <section class="hero tilt-hero">
+            ${gear3d()}
+            <div class="hero-greet">${greet}</div>
+            <div class="hero-name">${esc(S.me.name)}</div>
+            <div class="hero-clock" id="clock-display">${esc(clockText())}</div>
+            <button class="lab-switch" data-act="lab-sheet">
+                ${icon('pin')}
+                <span>${lab ? esc(lab) : 'Choose a lab'}</span>
+                ${lab ? `<span class="count">${itemsFor(lab).length} records</span>` : ''}
+                ${icon('down')}
+            </button>
+        </section>
 
-        <div class="card lab-picker">
-            <label class="field-label" for="lab-select" style="margin-top:0">📍 Active Lab Location</label>
-            <div class="row">
-                <select id="lab-select" class="grow" data-change="lab-switch" ${labs.length ? '' : 'disabled'}>
-                    ${labs.length ? labs.map(l => `<option value="${esc(l)}" ${l === lab ? 'selected' : ''}>${esc(l)} (${itemsFor(l).length})</option>`).join('')
-                                  : '<option value="">No lab location yet</option>'}
-                </select>
-                <button class="btn btn-sm btn-green" data-act="add-lab">＋ Add</button>
-                ${lab && isAdmin ? `<button class="btn btn-sm btn-red" data-act="delete-lab" aria-label="Delete lab">🗑</button>` : ''}
-            </div>
-            ${labs.length ? '' : '<p class="field-hint">Add a lab location (e.g. N101A), or import an Excel file from More → Import.</p>'}
-        </div>
+        ${lab ? `
+            <div class="section-title"><span>${esc(lab)} overview</span></div>
+            <div class="tile-grid">${tiles}</div>`
+        : `<div class="empty-state accent-blue">
+                <div class="empty-icon">${icon('building')}</div>
+                <h3>No lab locations yet</h3>
+                <p>Add a lab such as N101A, or import an Excel file from Settings.</p>
+                <button class="pill pill-primary" style="margin-top:14px" data-act="add-lab">${icon('plus')} Add lab location</button>
+           </div>`}
 
-        ${lab ? `<div class="section-title">${esc(lab)} at a glance</div><div class="tile-grid">${tiles}</div>` : ''}
-
-        <div class="section-title">All labs</div>
-        <div class="card">
-            <div class="summary-row">
-                <div><div class="num">${labs.length}</div><div class="lbl">Lab locations</div></div>
-                <div><div class="num">${totalEq}</div><div class="lbl">Equipment</div></div>
-                <div><div class="num" style="color:var(--orange)">${totalRepair + totalWo}</div><div class="lbl">Pending actions</div></div>
-            </div>
-            <button class="btn btn-outline" data-act="tab" data-tab="SEARCH">🔍 Search every lab</button>
+        <div class="section-title"><span>All labs</span></div>
+        <div class="stat-strip">
+            <div class="stat" style="--d:0"><div class="num" data-count="${S.labs.length}" data-count-key="labs">${S.labs.length}</div><div class="lbl">Lab locations</div></div>
+            <div class="stat" style="--d:1"><div class="num" data-count="${totalEq}" data-count-key="eq">${totalEq}</div><div class="lbl">Equipment</div></div>
+            <div class="stat ${pending ? 'warn' : ''}" style="--d:2"><div class="num" data-count="${pending}" data-count-key="pending">${pending}</div><div class="lbl">Pending actions</div></div>
         </div>
-        <p class="muted text-center" id="sync-status">Synced ${esc(timeAgo(S.lastSync))}${S.offline ? ' · offline' : ''}</p>`;
+        <p class="sync-note" id="sync-status">Synced ${esc(timeAgo(S.lastSync))}${S.offline ? ' · offline' : ''}</p>`;
+}
+
+// Numbers count up when they first appear or change.
+function runCountUps() {
+    if (REDUCED_MOTION.matches) return;
+    document.querySelectorAll('[data-count]').forEach(el => {
+        const target = Number(el.dataset.count);
+        const key = el.dataset.countKey;
+        const from = S.shownCounts[key] ?? 0;
+        S.shownCounts[key] = target;
+        if (from === target) return;
+        const start = performance.now();
+        const dur = 700;
+        const tick = now => {
+            const t = Math.min(1, (now - start) / dur);
+            const eased = 1 - Math.pow(1 - t, 3);
+            el.textContent = Math.round(from + (target - from) * eased);
+            if (t < 1) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    });
+}
+
+function openLabSheet() {
+    const isAdmin = S.me.role === 'admin';
+    const rows = S.labs.map(l => `
+        <button class="row-item" data-act="pick-lab" data-lab="${esc(l.code)}">
+            <span class="row-icon accent-${l.code === S.currentLab ? 'blue' : 'grey'}">${icon('pin')}</span>
+            <span class="row-text"><span class="row-title">${esc(l.code)}</span><span class="row-sub">${itemsFor(l.code).length} records</span></span>
+            ${l.code === S.currentLab ? icon('check', 'chev') : ''}
+        </button>`).join('');
+    openModal(`
+        <h3>Lab location</h3>
+        <div class="sheet-body">Choose which lab you are working in.</div>
+        ${rows ? `<div class="group">${rows}</div>` : ''}
+        <div class="group">
+            <button class="row-item" data-act="sheet-add-lab"><span class="row-icon accent-green">${icon('plus')}</span><span class="row-text"><span class="row-title">Add lab location</span></span></button>
+            ${S.currentLab && isAdmin ? `<button class="row-item danger" data-act="sheet-delete-lab"><span class="row-icon accent-red">${icon('trash')}</span><span class="row-text"><span class="row-title">Delete ${esc(S.currentLab)}</span><span class="row-sub">Removes the lab and all its records</span></span></button>` : ''}
+        </div>`);
 }
 
 async function addLab() {
@@ -541,7 +707,7 @@ async function addLab() {
         setCurrentLab(code);
         saveSnapshot();
         toast(`Lab ${code} added.`, 'success');
-        render();
+        transition('fade', render);
     } catch (e) {
         toast(e.message, 'error');
     }
@@ -562,7 +728,7 @@ async function deleteLab() {
         fixCurrentLab();
         saveSnapshot();
         toast(`Lab ${lab} deleted.`, 'success');
-        render();
+        transition('fade', render);
     } catch (e) {
         toast(e.message, 'error');
     }
@@ -598,57 +764,74 @@ function renderList(module) {
     const m = MODULES[module];
     const all = itemsFor(S.currentLab, module);
     const chips = m.statuses ? `
-        <div class="toolbar-row"><div class="chips">
-            <button class="chip ${S.list.status === 'all' ? 'active' : ''}" data-act="status-filter" data-status="all">All (${all.length})</button>
-            ${m.statuses.map(s => `<button class="chip ${S.list.status === s ? 'active' : ''}" data-act="status-filter" data-status="${esc(s)}">${esc(s)} (${all.filter(i => i.status === s).length})</button>`).join('')}
-        </div></div>` : '';
+        <div class="chips">
+            <button class="chip ${S.list.status === 'all' ? 'active' : ''}" data-act="status-filter" data-status="all">All<span class="n">${all.length}</span></button>
+            ${m.statuses.map(s => `<button class="chip ${S.list.status === s ? 'active' : ''}" data-act="status-filter" data-status="${esc(s)}">${esc(s)}<span class="n">${all.filter(i => i.status === s).length}</span></button>`).join('')}
+        </div>` : '';
 
-    const sorts = [['name', 'Name A–Z'], ['code', 'Code'], ['updated', 'Recently updated']];
-    if (module === 'faulty') sorts.push(['date', 'Reported date']);
+    const sorts = [['name', 'Name'], ['code', 'Code'], ['updated', 'Recent']];
+    if (module === 'faulty') sorts.push(['date', 'Reported']);
 
     return `
         <div class="toolbar">
-            <div class="search-box">
-                <input type="search" id="list-search" data-input="list-search" placeholder="Search ${esc(m.short.toLowerCase())} by name, code, remarks…" value="${esc(S.list.q)}" autocomplete="off">
+            <div class="search-field">
+                ${icon('search')}
+                <input type="search" id="list-search" data-input="list-search" placeholder="Search ${esc(m.short.toLowerCase())}…" value="${esc(S.list.q)}" autocomplete="off">
             </div>
             ${chips}
             <div class="toolbar-row">
-                <span class="muted grow">${all.length} record(s) in ${esc(S.currentLab)}</span>
-                <select data-change="list-sort" aria-label="Sort">
-                    ${sorts.map(([v, l]) => `<option value="${v}" ${S.list.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
+                <span class="count" id="list-count"></span>
+                <select class="mini-select" data-change="list-sort" aria-label="Sort">
+                    ${sorts.map(([v, l]) => `<option value="${v}" ${S.list.sort === v ? 'selected' : ''}>Sort: ${l}</option>`).join('')}
                 </select>
+                ${all.length ? `<button class="pill pill-sm ${S.list.selecting ? 'pill-primary' : 'pill-tinted'}" data-act="toggle-selecting">${S.list.selecting ? 'Done' : 'Select'}</button>` : ''}
             </div>
         </div>
-        <div id="select-bar-wrap"></div>
-        <div id="items-list"></div>
-        <div class="fab-wrap"><button class="btn btn-${m.accent}" data-act="new-item" data-module="${module}">${esc(m.addLabel)}</button></div>`;
+        <div id="items-list"></div>`;
 }
 
-function itemCardHtml(item, { showLab = false, selectable = true } = {}) {
+function listFab() {
+    const m = MODULES[S.list.module];
+    if (S.list.selecting) {
+        const n = S.list.selected.size;
+        const items = filteredListItems();
+        const all = items.length > 0 && items.every(i => S.list.selected.has(i.id));
+        return `
+            <div class="action-bar">
+                <button class="pill pill-ghost" data-act="select-all">${all ? 'Deselect all' : 'Select all'}</button>
+                <button class="pill pill-danger" data-act="bulk-delete" ${n ? '' : 'disabled'}>${icon('trash')} Delete${n ? ' ' + n : ''}</button>
+            </div>`;
+    }
+    return `<button class="fab accent-${m.accent}" data-act="new-item" data-module="${m.key}" aria-label="Add ${esc(m.short)}" title="Add ${esc(m.short)}">${icon('plus')}</button>`;
+}
+
+function itemRowHtml(item, idx, { showLab = false } = {}) {
     const m = MODULES[item.module];
     const meta = [];
-    if (showLab) meta.push(`📍 ${esc(item.lab)} · ${esc(m.short)}`);
+    if (showLab) meta.push(`${esc(item.lab)} · ${esc(m.short)}`);
     if (item.code) meta.push(esc(item.code));
     if (item.module === 'equipment' && item.po_no) meta.push(`PO ${esc(item.po_no)}`);
-    if (item.module === 'teaching' && item.qty_unit) meta.push(`Qty: ${esc(item.qty_unit)}`);
-    if (item.module === 'faulty' && item.reported_date) meta.push(`Reported ${esc(fmtDate(item.reported_date))}`);
-    const detail = item.module === 'faulty' ? item.problem : item.module === 'writeoff' ? item.reason : '';
+    if (item.module === 'teaching' && item.qty_unit) meta.push(esc(item.qty_unit));
+    if (item.module === 'faulty' && item.reported_date) meta.push(esc(fmtDate(item.reported_date)));
+    const detail = item.module === 'faulty' ? item.problem : item.module === 'writeoff' ? item.reason : item.module === 'teaching' ? item.remarks : '';
 
     const thumb = item.has_image
-        ? `<img class="item-thumb" loading="lazy" alt="" src="/api/images/${encodeURIComponent(item.id)}/thumb?v=${item.version}">`
-        : `<div class="item-thumb-empty">${m.icon}</div>`;
-    const selected = S.list.selected.has(item.id);
+        ? `<img class="thumb" loading="lazy" alt="" src="/api/images/${encodeURIComponent(item.id)}/thumb?v=${item.version}">`
+        : `<div class="thumb-empty">${icon(item.module)}</div>`;
+    const selecting = S.list.selecting && !showLab;
+    const selected = selecting && S.list.selected.has(item.id);
 
     return `
-        <div class="item-card accent-${m.accent} ${selected ? 'selected' : ''}" data-act="open-item" data-id="${esc(item.id)}">
-            ${selectable ? `<input type="checkbox" data-act="toggle-select" data-id="${esc(item.id)}" ${selected ? 'checked' : ''} aria-label="Select">` : ''}
+        <div class="item-row accent-${m.accent} ${selected ? 'selected' : ''}" style="--d:${Math.min(idx, 14)}" data-act="${selecting ? 'toggle-select' : 'open-item'}" data-id="${esc(item.id)}" role="button" tabindex="0">
+            ${selecting ? `<span class="check">${icon('check')}</span>` : ''}
             ${thumb}
-            <div class="item-info">
+            <div class="item-text">
                 <div class="item-name">${esc(item.name)}</div>
                 ${meta.length ? `<div class="item-meta">${meta.join(' · ')}</div>` : ''}
-                ${detail ? `<div class="item-meta">${esc(detail.length > 90 ? detail.slice(0, 90) + '…' : detail)}</div>` : ''}
+                ${detail ? `<div class="item-detail">${esc(detail)}</div>` : ''}
                 ${item.status ? `<div class="item-tags"><span class="badge badge-${STATUS_BADGE[item.status] || 'grey'}">${esc(item.status)}</span></div>` : ''}
             </div>
+            ${selecting ? '' : icon('chevron', 'chev')}
         </div>`;
 }
 
@@ -661,24 +844,28 @@ function renderListItems() {
     const visible = new Set(items.map(i => i.id));
     for (const id of sel) if (!visible.has(id)) sel.delete(id);
 
-    const allSelected = items.length > 0 && items.every(i => sel.has(i.id));
-    $('#select-bar-wrap').innerHTML = items.length ? `
-        <div class="select-bar">
-            <label><input type="checkbox" data-act="select-all" ${allSelected ? 'checked' : ''}> Select all (${sel.size}/${items.length})</label>
-            ${sel.size ? `<button class="btn btn-sm btn-red" data-act="bulk-delete">🗑 Delete ${sel.size}</button>` : ''}
-        </div>` : '';
+    const all = itemsFor(S.currentLab, S.list.module).length;
+    const countEl = $('#list-count');
+    if (countEl) countEl.textContent = S.list.selecting ? `${sel.size} selected` : (items.length === all ? `${all} record${all === 1 ? '' : 's'}` : `${items.length} of ${all}`);
 
     const m = MODULES[S.list.module];
     if (!items.length) {
         const filtered = S.list.q || S.list.status !== 'all';
         wrap.innerHTML = `
-            <div class="empty-state">
-                <div class="big">${filtered ? '🔍' : m.icon}</div>
-                <p>${filtered ? 'No records match your search.' : `No ${esc(m.label.toLowerCase())} records in ${esc(S.currentLab)} yet.`}</p>
+            <div class="empty-state accent-${m.accent}">
+                <div class="empty-icon">${icon(filtered ? 'search' : m.key)}</div>
+                <h3>${filtered ? 'No matches' : 'Nothing here yet'}</h3>
+                <p>${filtered ? 'Try a different search or filter.' : `Tap + to add the first ${esc(m.short.toLowerCase())} record in ${esc(S.currentLab)}.`}</p>
             </div>`;
         return;
     }
-    wrap.innerHTML = items.map(i => itemCardHtml(i)).join('');
+    wrap.innerHTML = `<div class="group ${S.list.selecting ? 'selecting' : ''} ${S.list.animate ? '' : 'no-anim'}">${items.map((i, idx) => itemRowHtml(i, idx)).join('')}</div>`;
+    S.list.animate = false;
+}
+
+function refreshListChrome() {
+    const fabRoot = $('#fab-root');
+    if (fabRoot && view().screen === 'LIST') fabRoot.innerHTML = listFab();
 }
 
 async function bulkDelete() {
@@ -693,9 +880,10 @@ async function bulkDelete() {
         const set = new Set(ids);
         S.items = S.items.filter(i => !set.has(i.id));
         S.list.selected.clear();
+        S.list.selecting = false;
         saveSnapshot();
         toast(`Deleted ${r.deleted} item(s).`, 'success');
-        renderListItems();
+        render();
     } catch (e) {
         toast(e.message, 'error');
     }
@@ -706,29 +894,30 @@ async function bulkDelete() {
 function renderSearch() {
     return `
         <div class="toolbar">
-            <div class="search-box">
-                <input type="search" id="global-search" data-input="global-search" placeholder="Search every lab and module…" value="${esc(S.search.q)}" autocomplete="off">
+            <div class="search-field">
+                ${icon('search')}
+                <input type="search" id="global-search" data-input="global-search" placeholder="Search every lab and module" value="${esc(S.search.q)}" autocomplete="off">
             </div>
         </div>
         <div id="search-results"></div>`;
 }
 
-function renderSearchResults() {
+function renderSearchResults(animate = true) {
     const wrap = $('#search-results');
     if (!wrap) return;
     const q = S.search.q.trim();
     if (!q) {
-        wrap.innerHTML = `<div class="empty-state"><div class="big">🔍</div><p>Type a name, stock code, PO number or remark to search all ${S.items.length} records.</p></div>`;
+        wrap.innerHTML = `<div class="empty-state accent-blue"><div class="empty-icon">${icon('search')}</div><h3>Search everything</h3><p>Find any of the ${S.items.length} records by name, stock code, PO number or remark.</p></div>`;
         return;
     }
     const results = sortItems(S.items.filter(i => matches(i, q)), 'name');
     if (!results.length) {
-        wrap.innerHTML = `<div class="empty-state"><div class="big">🤷</div><p>No records match “${esc(q)}”.</p></div>`;
+        wrap.innerHTML = `<div class="empty-state accent-grey"><div class="empty-icon">${icon('search')}</div><h3>No results</h3><p>Nothing matches “${esc(q)}”.</p></div>`;
         return;
     }
     const shown = results.slice(0, 200);
-    wrap.innerHTML = `<p class="result-count">${results.length} result(s)${results.length > shown.length ? ', showing the first 200' : ''}</p>` +
-        shown.map(i => itemCardHtml(i, { showLab: true, selectable: false })).join('');
+    wrap.innerHTML = `<div class="section-title" style="margin-top:4px"><span>${results.length} result${results.length === 1 ? '' : 's'}${results.length > shown.length ? ' · first 200' : ''}</span></div>` +
+        `<div class="group ${animate ? '' : 'no-anim'}">${shown.map((i, idx) => itemRowHtml(i, idx, { showLab: true })).join('')}</div>`;
 }
 
 /* ---------- Edit ---------- */
@@ -737,48 +926,46 @@ function renderEdit(module, id) {
     const m = MODULES[module];
     const item = id ? S.items.find(i => i.id === id) : null;
     if (id && !item) {
-        return `<div class="empty-state"><div class="big">❓</div><p>This record no longer exists. It may have been deleted by someone else.</p></div>`;
+        return `<div class="empty-state accent-grey"><div class="empty-icon">${icon('alert')}</div><h3>Record not found</h3><p>It may have been deleted by someone else.</p></div>`;
     }
     const lab = item ? item.lab : S.currentLab;
 
     const fields = m.fields.map(f => {
         const value = item ? (item[f.key] ?? '') : (f.key === 'reported_date' ? todayYmd() : '');
-        const id = `f-${f.key}`;
-        const label = `<label class="field-label" for="${id}">${esc(f.label)}${f.required ? ' <span class="req">*</span>' : ''}</label>`;
+        const fid = `f-${f.key}`;
+        const label = `<label for="${fid}">${esc(f.label)}${f.required ? ' <span class="req">*</span>' : ''}</label>`;
+        let input;
         if (f.type === 'textarea') {
-            return `${label}<textarea id="${id}" data-field="${f.key}" placeholder="${esc(f.ph || '')}" maxlength="${f.max}">${esc(value)}</textarea>`;
-        }
-        if (f.type === 'date') {
-            return `${label}<input type="date" id="${id}" data-field="${f.key}" value="${esc(value)}">`;
-        }
-        if (f.type === 'status') {
+            input = `<textarea id="${fid}" data-field="${f.key}" placeholder="${esc(f.ph || '')}" maxlength="${f.max}">${esc(value)}</textarea>`;
+        } else if (f.type === 'date') {
+            input = `<input type="date" id="${fid}" data-field="${f.key}" value="${esc(value)}">`;
+        } else if (f.type === 'status') {
             const current = value || m.statuses[0];
-            return `${label}<select id="${id}" data-field="${f.key}">${m.statuses.map(s => `<option value="${esc(s)}" ${s === current ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
+            input = `<select id="${fid}" data-field="${f.key}">${m.statuses.map(s => `<option value="${esc(s)}" ${s === current ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
+        } else {
+            const extra = f.key === 'code' ? 'data-input="code-check"' : '';
+            input = `<input type="text" id="${fid}" data-field="${f.key}" placeholder="${esc(f.ph || '')}" value="${esc(value)}" maxlength="${f.max}" ${extra}>`
+                + (f.key === 'code' ? '<div class="field-warn" id="code-warn"></div>' : '');
         }
-        const extra = f.key === 'code' ? 'data-input="code-check"' : '';
-        return `${label}<input type="text" id="${id}" data-field="${f.key}" placeholder="${esc(f.ph || '')}" value="${esc(value)}" maxlength="${f.max}" ${extra}>
-                ${f.key === 'code' ? '<div class="field-warn" id="code-warn"></div>' : ''}`;
+        return `<div class="field">${label}${input}</div>`;
     }).join('');
 
     const labOptions = S.labs.map(l => `<option value="${esc(l.code)}" ${l.code === lab ? 'selected' : ''}>${esc(l.code)}</option>`).join('');
 
     return `
-        <div class="card">
-            <div class="image-box" id="image-box" data-act="view-image">${imageBoxInner(item)}</div>
-            <div class="image-actions">
-                <button class="btn btn-blue" data-act="pick-camera">📸 Camera</button>
-                <button class="btn btn-purple" data-act="pick-gallery">🖼 Gallery</button>
-                <button class="btn btn-outline" data-act="remove-image">🗑 Remove</button>
-            </div>
-        </div>
-        <form class="card" data-form="item" novalidate>
+        <div class="photo-card accent-${m.accent}" id="photo-card">${photoInner(item)}</div>
+        <form class="group form-group" data-form="item" novalidate>
             ${fields}
-            <label class="field-label" for="f-lab">📍 Location / Room${item ? ' (change to transfer)' : ''}</label>
-            <select id="f-lab" data-field="lab">${labOptions}</select>
-            <button type="submit" class="btn btn-green" id="save-btn">💾 ${item ? 'Save Changes' : 'Save'}</button>
-            ${item ? `<button type="button" class="btn btn-outline" data-act="delete-item" style="color:var(--red)">🗑 Delete this record</button>` : ''}
-            ${item ? `<p class="meta-line">Last updated ${esc(fmtDateTime(item.updated_at))}${item.updated_by ? ' by ' + esc(item.updated_by) : ''}</p>` : ''}
-        </form>`;
+            <div class="field">
+                <label for="f-lab">Location / Room${item ? ' · change to transfer' : ''}</label>
+                <select id="f-lab" data-field="lab">${labOptions}</select>
+            </div>
+            <div class="form-actions">
+                <button type="submit" class="btn-block" id="save-btn">${icon('check')} ${item ? 'Save changes' : `Add ${esc(m.short.toLowerCase())}`}</button>
+            </div>
+        </form>
+        ${item ? `<button type="button" class="btn-text-danger" data-act="delete-item">Delete this record</button>
+                  <p class="meta-line">Last updated ${esc(fmtDateTime(item.updated_at))}${item.updated_by ? ' by ' + esc(item.updated_by) : ''}</p>` : ''}`;
 }
 
 function currentImageUrl(item) {
@@ -789,17 +976,23 @@ function currentImageUrl(item) {
     return null;
 }
 
-function imageBoxInner(item) {
+function photoInner(item) {
     const url = currentImageUrl(item);
+    const buttons = `
+        <div class="photo-actions">
+            <button type="button" class="glass-btn" data-act="pick-camera" aria-label="Take photo" title="Take photo">${icon('camera')}</button>
+            <button type="button" class="glass-btn" data-act="pick-gallery" aria-label="Choose from gallery" title="Choose from gallery">${icon('image')}</button>
+            ${url ? `<button type="button" class="glass-btn" data-act="remove-image" aria-label="Remove photo" title="Remove photo">${icon('trash')}</button>` : ''}
+        </div>`;
     return url
-        ? `<img src="${esc(url)}" alt="Item photo">`
-        : `<div class="placeholder"><span class="big">📷</span>No photo yet. Tap Camera or Gallery to add one.</div>`;
+        ? `<img src="${esc(url)}" alt="Item photo" data-act="view-image">${buttons}`
+        : `<div class="photo-empty" data-act="pick-gallery">${icon('camera')}<span>Add a photo</span></div>${buttons}`;
 }
 
-function refreshImageBox() {
+function refreshPhoto() {
     const item = S.edit && S.edit.id ? S.items.find(i => i.id === S.edit.id) : null;
-    const box = $('#image-box');
-    if (box) box.innerHTML = imageBoxInner(item);
+    const card = $('#photo-card');
+    if (card) card.innerHTML = photoInner(item);
 }
 
 function loadImageElement(file) {
@@ -844,10 +1037,9 @@ async function handleImagePicked(e) {
     e.target.value = '';
     if (!file || !S.edit) return;
     try {
-        toast('Processing photo…');
         S.edit.image = await compressImage(file);
         S.edit.dirty = true;
-        refreshImageBox();
+        refreshPhoto();
     } catch (err) {
         toast(err.message, 'error');
     }
@@ -864,7 +1056,7 @@ function updateCodeWarning() {
     const warn = $('#code-warn');
     if (!input || !warn || !S.edit) return;
     const dup = findDuplicateCode(S.edit.module, input.value, S.edit.id);
-    warn.textContent = dup ? `⚠ This code is already used by “${dup.name}” in ${dup.lab}.` : '';
+    warn.textContent = dup ? `Already used by “${dup.name}” in ${dup.lab}` : '';
 }
 
 async function saveItem() {
@@ -876,7 +1068,7 @@ async function saveItem() {
 
     const missing = m.fields.filter(f => f.required && !data[f.key]);
     if (missing.length) {
-        toast(`Please fill in: ${missing.map(f => f.label.replace(/^\S+\s/, '')).join(', ')}`, 'error');
+        toast(`Please fill in: ${missing.map(f => f.label).join(', ')}`, 'error');
         $(`#f-${missing[0].key}`)?.focus();
         return;
     }
@@ -892,6 +1084,7 @@ async function saveItem() {
     if (e.image !== undefined) data.image = e.image;
 
     const btn = $('#save-btn');
+    const btnHtml = btn.innerHTML;
     btn.disabled = true;
     btn.textContent = 'Saving…';
     try {
@@ -902,14 +1095,14 @@ async function saveItem() {
         if (idx >= 0) S.items[idx] = item; else S.items.push(item);
         saveSnapshot();
         if (existing && existing.lab !== item.lab) toast(`Transferred to ${item.lab}.`, 'success');
-        else toast('Saved.', 'success');
+        else toast(existing ? 'Changes saved.' : 'Added.', 'success');
         back();
     } catch (err) {
         btn.disabled = false;
-        btn.textContent = existing ? '💾 Save Changes' : '💾 Save';
+        btn.innerHTML = btnHtml;
         if (err.status === 409 || err.status === 404) {
-            await openModal(`<h3>Could not save</h3><div class="modal-body">${esc(err.message)}</div>
-                <div class="modal-actions"><button class="btn btn-blue" data-act="modal-close" data-value="1">Reload latest data</button></div>`);
+            await openModal(`<h3>Could not save</h3><div class="sheet-body">${esc(err.message)}</div>
+                <div class="sheet-actions"><button class="pill pill-primary" data-act="modal-close" data-value="1">Reload latest data</button></div>`);
             await loadData({ silent: true });
             onEnterView();
             render();
@@ -935,56 +1128,410 @@ async function deleteItem() {
     }
 }
 
-/* ---------- More ---------- */
+/* ---------- Settings (More) ---------- */
+
+function rowHtml({ act, iconName, accent, title, sub = '', value = '', danger = false, attrs = '', chevron = true }) {
+    const tag = act ? 'button' : 'div';
+    return `<${tag} class="row-item ${danger ? 'danger' : ''}" ${act ? `data-act="${act}"` : ''} ${attrs}>
+        <span class="row-icon accent-${accent}">${icon(iconName)}</span>
+        <span class="row-text"><span class="row-title">${title}</span>${sub ? `<span class="row-sub">${sub}</span>` : ''}</span>
+        ${value ? `<span class="row-value">${value}</span>` : ''}
+        ${act && chevron ? icon('chevron', 'chev') : ''}
+    </${tag}>`;
+}
 
 function renderMore() {
     const isAdmin = S.me.role === 'admin';
     const theme = localStorage.getItem('ml.theme') || 'system';
+    const themeIdx = { system: 0, light: 1, dark: 2 }[theme] ?? 0;
+    const initial = esc((S.me.name || '?').trim().charAt(0).toUpperCase());
     return `
-        <div class="card">
-            <h2>👤 Account</h2>
-            <div class="kv"><span>Signed in as</span><strong>${esc(S.me.name)}</strong></div>
-            <div class="kv"><span>Role</span><span class="badge ${isAdmin ? 'badge-purple' : 'badge-grey'}">${isAdmin ? 'Admin' : 'Staff'}</span></div>
-            <button class="btn btn-outline" data-act="logout">Sign out</button>
-        </div>
-
-        <div class="card">
-            <h2>🎨 Appearance</h2>
-            <div class="segmented">
-                ${['system', 'light', 'dark'].map(t => `<button data-act="theme" data-theme="${t}" class="${theme === t ? 'active' : ''}">${t === 'system' ? 'Auto' : t[0].toUpperCase() + t.slice(1)}</button>`).join('')}
+        <div class="group" style="margin-top:4px">
+            <div class="row-item">
+                <span class="avatar">${initial}</span>
+                <span class="row-text"><span class="row-title">${esc(S.me.name)}</span><span class="row-sub">${isAdmin ? 'Admin · can delete labs and replace data' : 'Staff'}</span></span>
+                <span class="badge ${isAdmin ? 'badge-purple' : 'badge-grey'} plain">${isAdmin ? 'Admin' : 'Staff'}</span>
             </div>
         </div>
 
-        <div class="card">
-            <h2>📁 Data Management</h2>
-            <p>Import inventory files (.xlsx, .xls, .csv): TAR UMT asset stock lists, or files exported from this app.</p>
-            <button class="btn btn-green" data-act="import" data-mode="append">📂 Import File (Add to Existing Data)</button>
-            ${isAdmin ? `<button class="btn btn-orange" data-act="import" data-mode="overwrite">🆕 Import File (Replace All Data)</button>` : ''}
-            <button class="btn btn-blue" data-act="export">💾 Export All Records (.xlsx)</button>
-            <button class="btn btn-navy" data-act="print" ${S.currentLab ? '' : 'disabled'}>🖨 Print / PDF Report${S.currentLab ? ' · ' + esc(S.currentLab) : ''}</button>
+        <div class="section-title"><span>Appearance</span></div>
+        <div class="group">
+            <div class="segmented" style="--idx:${themeIdx}">
+                <button data-act="theme" data-theme="system" class="${theme === 'system' ? 'active' : ''}">${icon('auto')} Auto</button>
+                <button data-act="theme" data-theme="light" class="${theme === 'light' ? 'active' : ''}">${icon('sun')} Light</button>
+                <button data-act="theme" data-theme="dark" class="${theme === 'dark' ? 'active' : ''}">${icon('moon')} Dark</button>
+            </div>
         </div>
 
-        <div class="card">
-            <h2>📜 History</h2>
-            <p>See who added, changed, transferred or deleted records.</p>
-            <button class="btn btn-purple" data-act="open-logs">View Activity Logs</button>
+        <div class="section-title"><span>Data</span></div>
+        <div class="group">
+            ${rowHtml({ act: 'import', iconName: 'upload', accent: 'green', title: 'Import file', sub: 'Add records from .xlsx, .xls or .csv', attrs: 'data-mode="append"' })}
+            ${isAdmin ? rowHtml({ act: 'import', iconName: 'replace', accent: 'orange', title: 'Replace all data', sub: 'Delete everything, then import a file', attrs: 'data-mode="overwrite"' }) : ''}
+            ${rowHtml({ act: 'export', iconName: 'download', accent: 'blue', title: 'Export to Excel', sub: 'All labs and modules (.xlsx)' })}
+            ${rowHtml({ act: 'asset-editor', iconName: 'sheet', accent: 'purple', title: 'Edit asset stocklist', sub: 'Edit cells in an .xlsx and download a copy' })}
+            ${rowHtml({ act: 'print', iconName: 'print', accent: 'teal', title: 'Print / PDF report', sub: S.currentLab ? `Full report for ${esc(S.currentLab)}` : 'Choose a lab first', attrs: S.currentLab ? '' : 'disabled' })}
         </div>
 
-        <div class="card">
-            <h2>ℹ️ About</h2>
-            <div class="kv"><span>Version</span><span>${APP_VERSION}</span></div>
-            <div class="kv"><span>Records</span><span>${S.items.length} in ${S.labs.length} lab(s)</span></div>
-            <div class="kv"><span>Last synced</span><span>${esc(timeAgo(S.lastSync))}</span></div>
+        <div class="section-title"><span>History</span></div>
+        <div class="group">
+            ${rowHtml({ act: 'open-logs', iconName: 'history', accent: 'purple', title: 'Activity log', sub: 'Who added, changed or deleted what' })}
+        </div>
+
+        <div class="section-title"><span>About</span></div>
+        <div class="group">
+            ${rowHtml({ iconName: 'info', accent: 'grey', title: 'Version', value: APP_VERSION })}
+            ${rowHtml({ iconName: 'db', accent: 'grey', title: 'Records', value: `${S.items.length} in ${S.labs.length} lab${S.labs.length === 1 ? '' : 's'}` })}
+            ${rowHtml({ iconName: 'replace', accent: 'grey', title: 'Last synced', value: esc(timeAgo(S.lastSync)) })}
+        </div>
+
+        <div class="group" style="margin-top:22px">
+            ${rowHtml({ act: 'logout', iconName: 'logout', accent: 'red', title: 'Sign out', danger: true, chevron: false })}
         </div>`;
+}
+
+/* ---------- Asset stocklist workbook editor ----------
+   Edits cells of an existing .xlsx in the browser and downloads a patched copy
+   (see workbook-editor-core.js). Nothing is uploaded to the shared database. */
+
+function workbookCellAddress(row, col) {
+    let name = '';
+    for (let value = col + 1; value > 0; value = Math.floor((value - 1) / 26)) {
+        name = String.fromCharCode((value - 1) % 26 + 65) + name;
+    }
+    return `${name}${row + 1}`;
+}
+
+function workbookCellDate(cell) {
+    return !!(cell && (cell.t === 'd' || cell.v instanceof Date ||
+        (cell.z && window.XLSX.SSF && typeof window.XLSX.SSF.is_date === 'function' && window.XLSX.SSF.is_date(cell.z))));
+}
+
+function workbookDateInputValue(value) {
+    if (value instanceof Date && !isNaN(value)) return value.toISOString().slice(0, 10);
+    return '';
+}
+
+function workbookDateSerial(date, workbook) {
+    const base = workbook.Workbook && workbook.Workbook.WBProps && workbook.Workbook.WBProps.date1904
+        ? Date.UTC(1904, 0, 1)
+        : Date.UTC(1899, 11, 30);
+    return (Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - base) / 86400000;
+}
+
+function parseWorkbookDate(value) {
+    let year, month, day;
+    let match = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (match) [, year, month, day] = match.map(Number);
+    else {
+        match = value.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+        if (!match) throw new Error('Enter dates as YYYY-MM-DD or DD/MM/YYYY.');
+        [, day, month, year] = match.map(Number);
+    }
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+        throw new Error('Enter a valid calendar date.');
+    }
+    return date;
+}
+
+function workbookEditFromInput(value, cell, workbook) {
+    if (value === '') return { kind: 'blank', value: '' };
+    if (value.startsWith('=')) return { kind: 'formula', value: value.slice(1) };
+    if (workbookCellDate(cell)) return { kind: 'date', value: workbookDateSerial(parseWorkbookDate(value), workbook) };
+    if (cell && cell.t === 'b' && /^(true|false)$/i.test(value)) {
+        return { kind: 'boolean', value: value.toLowerCase() === 'true' };
+    }
+    if ((!cell || cell.t === 'n' || cell.t === 'z') &&
+        /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(value)) {
+        return { kind: 'number', value };
+    }
+    return { kind: 'string', value };
+}
+
+function applyWorkbookEditToView(sheet, address, edit) {
+    const cell = sheet[address] || {};
+    if (edit.kind === 'blank') {
+        delete cell.v;
+        delete cell.f;
+        delete cell.t;
+        delete cell.w;
+    } else if (edit.kind === 'formula') {
+        cell.f = edit.value;
+        delete cell.v;
+        delete cell.t;
+        delete cell.w;
+    } else if (edit.kind === 'number') {
+        cell.v = Number(edit.value);
+        cell.t = 'n';
+        delete cell.f;
+        delete cell.w;
+    } else if (edit.kind === 'date') {
+        const base = S.assetWorkbook.workbook.Workbook && S.assetWorkbook.workbook.Workbook.WBProps &&
+            S.assetWorkbook.workbook.Workbook.WBProps.date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+        cell.v = new Date(base + Number(edit.value) * 86400000);
+        cell.t = 'd';
+        cell.w = cell.v.toLocaleDateString('en-GB');
+        delete cell.f;
+    } else if (edit.kind === 'boolean') {
+        cell.v = edit.value;
+        cell.t = 'b';
+        cell.w = String(edit.value);
+        delete cell.f;
+    } else {
+        cell.v = edit.value;
+        cell.t = 's';
+        cell.w = edit.value;
+        delete cell.f;
+    }
+    sheet[address] = cell;
+}
+
+function workbookCellText(cell) {
+    if (!cell) return '';
+    if (cell.w !== undefined) return String(cell.w);
+    if (cell.v instanceof Date) return cell.v.toLocaleDateString('en-GB');
+    return cell.v === undefined || cell.v === null ? '' : String(cell.v);
+}
+
+function workbookCellInputValue(cell) {
+    if (!cell) return '';
+    if (cell.f) return `=${cell.f}`;
+    if (cell.v instanceof Date) return workbookDateInputValue(cell.v);
+    return cell.v === undefined || cell.v === null ? '' : String(cell.v);
+}
+
+function workbookMergedCells(sheet) {
+    const covered = new Set();
+    const anchors = new Map();
+    for (const merge of sheet['!merges'] || []) {
+        const address = workbookCellAddress(merge.s.r, merge.s.c);
+        anchors.set(address, { rows: merge.e.r - merge.s.r + 1, cols: merge.e.c - merge.s.c + 1 });
+        for (let row = merge.s.r; row <= merge.e.r; row++) {
+            for (let col = merge.s.c; col <= merge.e.c; col++) {
+                if (row !== merge.s.r || col !== merge.s.c) covered.add(`${row}:${col}`);
+            }
+        }
+    }
+    return { covered, anchors };
+}
+
+function renderWorkbookGrid(editor, sheetName) {
+    const sheet = editor.workbook.Sheets[sheetName];
+    if (!sheet || !sheet['!ref']) return '<p class="muted" style="padding:16px">This sheet has no cell range to display.</p>';
+    const range = window.XLSX.utils.decode_range(sheet['!ref']);
+    const merges = workbookMergedCells(sheet);
+    const headers = [];
+    for (let col = range.s.c; col <= range.e.c; col++) {
+        const address = workbookCellAddress(0, col).replace(/\d+$/, '');
+        headers.push(`<th class="asset-col-head">${esc(address)}</th>`);
+    }
+    const rows = [];
+    for (let row = range.s.r; row <= range.e.r; row++) {
+        const cells = [];
+        for (let col = range.s.c; col <= range.e.c; col++) {
+            if (merges.covered.has(`${row}:${col}`)) continue;
+            const address = workbookCellAddress(row, col);
+            const cell = sheet[address];
+            const span = merges.anchors.get(address);
+            const selected = editor.activeSheet === sheetName && editor.selectedAddress === address ? ' selected' : '';
+            const text = workbookCellText(cell);
+            const attrs = span ? ` colspan="${span.cols}" rowspan="${span.rows}"` : '';
+            cells.push(`<td class="asset-cell${selected}" data-act="asset-select-cell" data-address="${address}"${attrs} tabindex="0" title="${esc(text)}" aria-label="${esc(address)} ${esc(text)}">${esc(text)}</td>`);
+        }
+        rows.push(`<tr><th class="asset-row-head">${row + 1}</th>${cells.join('')}</tr>`);
+    }
+    return `<table class="asset-grid" aria-label="${esc(sheetName)} spreadsheet">
+        <thead><tr><th class="asset-corner"></th>${headers.join('')}</tr></thead>
+        <tbody>${rows.join('')}</tbody>
+    </table>`;
+}
+
+function renderAssetWorkbookEditor() {
+    const editor = S.assetWorkbook;
+    if (!editor) {
+        return `<div class="empty-state accent-purple">
+            <div class="empty-icon">${icon('sheet')}</div>
+            <h3>Edit an asset stocklist</h3>
+            <p>Open an .xlsx workbook, change existing cells, then download an edited copy. Rows and columns are never added or removed.</p>
+            <p class="muted" style="margin-top:8px">The file stays in this browser. It is not uploaded to MechLab. Sheets, layout, formulas, styles, images and comments are kept.</p>
+            <button class="pill pill-primary" style="margin-top:16px" data-act="asset-open-file">${icon('upload')} Open .xlsx workbook</button>
+        </div>`;
+    }
+
+    const sheet = editor.workbook.Sheets[editor.activeSheet];
+    const selectedCell = editor.selectedAddress ? sheet[editor.selectedAddress] : null;
+    const sheetTabs = editor.workbook.SheetNames.map(name =>
+        `<button class="chip ${name === editor.activeSheet ? 'active' : ''}" data-act="asset-select-sheet" data-sheet="${esc(name)}" role="tab" aria-selected="${name === editor.activeSheet}">${esc(name)}</button>`
+    ).join('');
+    return `<div class="asset-editor">
+        <div class="group asset-head">
+            <div class="row-item">
+                <span class="row-icon accent-green">${icon('sheet')}</span>
+                <span class="row-text">
+                    <span class="row-title" title="${esc(editor.fileName)}">${esc(editor.fileName)}</span>
+                    <span class="row-sub" id="asset-editor-status">${editor.edits.size} cell(s) changed · not saved yet</span>
+                </span>
+            </div>
+            <div class="asset-actions">
+                <button class="pill pill-ghost pill-sm" data-act="asset-open-file">Open another</button>
+                <button class="pill pill-primary pill-sm" data-act="asset-save">${icon('download')} Download edited .xlsx</button>
+            </div>
+        </div>
+        <div class="chips asset-tabs" role="tablist">${sheetTabs}</div>
+        <div class="asset-formula-bar">
+            <span class="asset-address" id="asset-cell-address">${esc(editor.selectedAddress || '—')}</span>
+            <input id="asset-cell-input" type="text" data-input="asset-cell" value="${esc(workbookCellInputValue(selectedCell))}" placeholder="Tap a cell. Formulas start with =" maxlength="10000" ${editor.selectedAddress ? '' : 'disabled'}>
+            <button class="pill pill-primary pill-sm" data-act="asset-apply-cell" ${editor.selectedAddress ? '' : 'disabled'}>Apply</button>
+        </div>
+        <div class="asset-grid-wrap" id="asset-editor-grid">${renderWorkbookGrid(editor, editor.activeSheet)}</div>
+        <p class="muted" style="margin:10px 4px 0">Changes stay in this browser until you download them. Edited formulas recalculate when the file is opened in Excel.</p>
+    </div>`;
+}
+
+function updateWorkbookEditStatus() {
+    const status = $('#asset-editor-status');
+    if (status && S.assetWorkbook) status.textContent = `${S.assetWorkbook.edits.size} cell(s) changed · not saved yet`;
+}
+
+function commitWorkbookEditorCell() {
+    const editor = S.assetWorkbook;
+    const input = $('#asset-cell-input');
+    if (!editor || !editor.selectedAddress || !input || input.value === editor.selectedInputValue) return true;
+    try {
+        const sheet = editor.workbook.Sheets[editor.activeSheet];
+        const edit = workbookEditFromInput(input.value, sheet[editor.selectedAddress], editor.workbook);
+        const stored = { address: editor.selectedAddress, ...edit };
+        editor.edits.set(`${editor.activeSheet}!${editor.selectedAddress}`, { sheetName: editor.activeSheet, ...stored });
+        applyWorkbookEditToView(sheet, editor.selectedAddress, edit);
+        editor.selectedInputValue = input.value;
+        if (editor.selectedElement) {
+            const text = workbookCellText(sheet[editor.selectedAddress]);
+            editor.selectedElement.textContent = text;
+            editor.selectedElement.title = text;
+            editor.selectedElement.setAttribute('aria-label', `${editor.selectedAddress} ${text}`);
+            editor.selectedElement.classList.remove('edited');
+            void editor.selectedElement.offsetWidth;
+            editor.selectedElement.classList.add('edited');
+        }
+        updateWorkbookEditStatus();
+        return true;
+    } catch (err) {
+        toast(err.message, 'error');
+        input.focus();
+        return false;
+    }
+}
+
+function selectWorkbookCell(element) {
+    if (!commitWorkbookEditorCell()) return;
+    const editor = S.assetWorkbook;
+    if (!editor) return;
+    const address = element.dataset.address;
+    const sheet = editor.workbook.Sheets[editor.activeSheet];
+    const input = $('#asset-cell-input');
+    document.querySelectorAll('.asset-cell.selected').forEach(cell => cell.classList.remove('selected'));
+    element.classList.add('selected');
+    editor.selectedAddress = address;
+    editor.selectedElement = element;
+    editor.selectedInputValue = workbookCellInputValue(sheet[address]);
+    $('#asset-cell-address').textContent = address;
+    input.disabled = false;
+    input.value = editor.selectedInputValue;
+    $('[data-act="asset-apply-cell"]').disabled = false;
+}
+
+function selectWorkbookSheet(sheetName) {
+    if (!commitWorkbookEditorCell()) return;
+    const editor = S.assetWorkbook;
+    if (!editor || !editor.workbook.Sheets[sheetName]) return;
+    editor.activeSheet = sheetName;
+    editor.selectedAddress = null;
+    editor.selectedElement = null;
+    editor.selectedInputValue = '';
+    render();
+}
+
+async function handleAssetWorkbookPicked(e) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!/\.xlsx$/i.test(file.name)) {
+        toast('Please choose an .xlsx workbook.', 'error');
+        return;
+    }
+    if (!window.JSZip || !window.MechLabWorkbook || !requireXlsx()) {
+        toast('The workbook editor could not load its required libraries. Refresh the page and try again.', 'error');
+        return;
+    }
+
+    try {
+        const buffer = await readFile(file, false);
+        const workbook = window.XLSX.read(buffer, {
+            type: 'array', cellDates: true, cellStyles: true, cellNF: true, sheetStubs: true,
+        });
+        if (!workbook.SheetNames.length) throw new Error('No worksheets were found.');
+        for (const name of workbook.SheetNames) {
+            const ref = workbook.Sheets[name]['!ref'];
+            if (!ref) continue;
+            const range = window.XLSX.utils.decode_range(ref);
+            const cellCount = (range.e.r - range.s.r + 1) * (range.e.c - range.s.c + 1);
+            if (cellCount > 50000) throw new Error(`Sheet "${name}" is too large to edit in this browser.`);
+        }
+        S.assetWorkbook = {
+            fileName: file.name,
+            buffer,
+            workbook,
+            activeSheet: workbook.SheetNames[0],
+            selectedAddress: null,
+            selectedInputValue: '',
+            selectedElement: null,
+            edits: new Map(),
+        };
+        if (view().screen !== 'ASSET_EDITOR') go({ screen: 'ASSET_EDITOR' });
+        else transition('fade', render);
+    } catch (err) {
+        toast(`Could not open workbook: ${err.message}`, 'error');
+    }
+}
+
+async function saveAssetWorkbook() {
+    const editor = S.assetWorkbook;
+    if (!editor || !commitWorkbookEditorCell()) return;
+    if (!editor.edits.size) {
+        toast('Make at least one cell change before downloading.', 'warn');
+        return;
+    }
+    const grouped = {};
+    for (const edit of editor.edits.values()) {
+        if (!grouped[edit.sheetName]) grouped[edit.sheetName] = [];
+        grouped[edit.sheetName].push(edit);
+    }
+    try {
+        const buffer = await window.MechLabWorkbook.patchWorkbook(editor.buffer, grouped, window.JSZip);
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        const baseName = editor.fileName.replace(/\.xlsx$/i, '');
+        link.href = url;
+        link.download = `${baseName}_edited_${todayYmd()}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast('Edited workbook downloaded as a new file.', 'success');
+    } catch (err) {
+        toast(`Could not save edited workbook: ${err.message}`, 'error');
+    }
 }
 
 function applyTheme() {
     const t = localStorage.getItem('ml.theme') || 'system';
     const dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#070d14' : '#071827');
 }
 
-/* ---------- Logs ---------- */
+/* ---------- Activity log ---------- */
 
 async function loadLogs() {
     S.logs = null;
@@ -1008,42 +1555,44 @@ function filteredLogs() {
 }
 
 function renderLogs() {
-    if (S.logs === null) return `<div class="loading-screen"><div class="spinner"></div><p>Loading activity logs…</p></div>`;
+    if (S.logs === null) {
+        return `<div class="skeleton-page"><div class="sk" style="height:60px"></div><div class="sk" style="height:360px;margin-top:14px"></div></div>`;
+    }
     const labs = [...new Set(S.logs.map(l => l.lab).filter(Boolean))].sort();
     const cats = [...new Set(S.logs.map(l => l.category).filter(Boolean))].sort();
     const f = S.logFilter;
     return `
         <div class="toolbar">
-            <div class="search-box"><input type="search" data-input="log-search" placeholder="Search logs by text or name…" value="${esc(f.q)}"></div>
+            <div class="search-field">${icon('search')}<input type="search" data-input="log-search" placeholder="Search by text or name" value="${esc(f.q)}"></div>
             <div class="toolbar-row">
-                <select data-change="log-lab" aria-label="Lab"><option value="all">All labs</option>${labs.map(l => `<option ${f.lab === l ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
-                <select data-change="log-cat" aria-label="Category"><option value="all">All categories</option>${cats.map(c => `<option ${f.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-                <button class="btn btn-sm btn-blue" data-act="export-logs">Export</button>
+                <select class="mini-select" data-change="log-lab" aria-label="Lab"><option value="all">All labs</option>${labs.map(l => `<option ${f.lab === l ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+                <select class="mini-select" data-change="log-cat" aria-label="Category"><option value="all">All categories</option>${cats.map(c => `<option ${f.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+                <span class="grow"></span>
+                <button class="pill pill-sm pill-tinted" data-act="export-logs">${icon('download')} Export</button>
             </div>
         </div>
         <div id="log-list"></div>`;
 }
 
-function renderLogItems() {
+function renderLogItems(animate = true) {
     const wrap = $('#log-list');
     if (!wrap) return;
     const logs = filteredLogs();
     if (!logs.length) {
-        wrap.innerHTML = `<div class="empty-state"><div class="big">📜</div><p>No activity logs found.</p></div>`;
+        wrap.innerHTML = `<div class="empty-state accent-purple"><div class="empty-icon">${icon('history')}</div><h3>No activity</h3><p>Nothing matches these filters.</p></div>`;
         return;
     }
     const shown = logs.slice(0, 300);
-    wrap.innerHTML = `<p class="result-count">${logs.length} entr${logs.length === 1 ? 'y' : 'ies'}${logs.length > 300 ? ', showing the latest 300 (export for all)' : ''}</p>` +
-        shown.map(l => `
-            <div class="card log-card">
-                <div class="log-head"><span>${esc(fmtDateTime(l.ts))}</span><span>👤 ${esc(l.user || '-')}</span></div>
-                <div class="log-details">${esc(l.details)}</div>
-                <div class="log-tags">
-                    <span class="badge badge-${ACTION_BADGE[l.action] || 'grey'}">${esc(l.action)}</span>
-                    ${l.lab ? `<span class="badge badge-grey">📍 ${esc(l.lab)}</span>` : ''}
-                    ${l.category ? `<span class="badge badge-grey">${esc(l.category)}</span>` : ''}
-                </div>
-            </div>`).join('');
+    wrap.innerHTML = `<div class="section-title" style="margin-top:4px"><span>${logs.length} entr${logs.length === 1 ? 'y' : 'ies'}${logs.length > 300 ? ' · latest 300' : ''}</span></div>
+        <div class="group ${animate ? '' : 'no-anim'}">` +
+        shown.map((l, idx) => `
+            <div class="row-item item-row log-row" style="--d:${Math.min(idx, 14)}">
+                <span class="log-dot" style="--c:var(--${ACTION_COLOR[l.action] || 'blue'})"></span>
+                <span class="row-text">
+                    <span class="row-title">${esc(l.details)}</span>
+                    <span class="row-sub"><span>${esc(fmtDateTime(l.ts))}</span><span>${esc(l.user || '-')}</span>${l.lab ? `<span>${esc(l.lab)}</span>` : ''}</span>
+                </span>
+            </div>`).join('') + '</div>';
 }
 
 /* ---------- Excel export ---------- */
@@ -1106,7 +1655,7 @@ async function startImport(mode) {
     if (mode === 'overwrite') {
         const ok = await confirmDialog('Replace all data?',
             'This deletes EVERY lab location and record for every user, then loads the new file.\n\nExport a backup first if you are not sure.',
-            { okLabel: 'Choose file & replace', danger: true });
+            { okLabel: 'Choose file', danger: true });
         if (!ok) return;
     }
     importMode = mode;
@@ -1264,7 +1813,7 @@ async function handleImportFile(e) {
         { okLabel: overwrite ? 'Replace all data' : 'Import', danger: overwrite });
     if (!ok) return;
 
-    openModal(`<h3>Importing…</h3><div class="modal-body" id="import-status">Uploading 0 / ${rows.length}</div>
+    openModal(`<h3>Importing…</h3><div class="sheet-body" id="import-status">Uploading 0 / ${rows.length}</div>
         <div class="progress"><div id="import-bar" style="width:0%"></div></div>`);
     let imported = 0, skipped = 0;
     try {
@@ -1288,7 +1837,7 @@ async function handleImportFile(e) {
         toast(`Imported ${imported} record(s)${skipped ? `, skipped ${skipped} invalid row(s)` : ''}.`, 'success');
         S.stack = [{ screen: 'HOME' }];
         history.replaceState({ d: 1 }, '');
-        render();
+        transition('fade', render);
     } catch (err) {
         closeModal(null);
         await loadData({ silent: true });
@@ -1306,7 +1855,7 @@ function printReport() {
         ? `<table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
         : '<p>No records.</p>';
     const by = mod => sortItems(itemsFor(lab, mod), 'name');
-    const n = (list) => list.map((x, i) => [i + 1, ...x]);
+    const n = list => list.map((x, i) => [i + 1, ...x]);
 
     $('#print-area').innerHTML = `
         <h1>Mechanical Lab Inventory Report: ${esc(lab)}</h1>
@@ -1329,6 +1878,38 @@ function printReport() {
     setTimeout(() => window.print(), 50);
 }
 
+/* ---------------- 3D tilt ---------------- */
+
+let tiltEl = null;
+function resetTilt(el) {
+    el.style.removeProperty('--rx');
+    el.style.removeProperty('--ry');
+    el.classList.remove('tilting');
+}
+document.addEventListener('pointermove', e => {
+    if (REDUCED_MOTION.matches) return;
+    const t = e.target.closest('.tilt, .tilt-hero');
+    if (tiltEl && tiltEl !== t) resetTilt(tiltEl);
+    tiltEl = t;
+    if (!t) return;
+    const r = t.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width - 0.5;
+    const y = (e.clientY - r.top) / r.height - 0.5;
+    const max = t.classList.contains('tilt-hero') ? 6 : 12;
+    t.style.setProperty('--ry', `${(x * max).toFixed(2)}deg`);
+    t.style.setProperty('--rx', `${(-y * max).toFixed(2)}deg`);
+    t.style.setProperty('--mx', `${((x + 0.5) * 100).toFixed(1)}%`);
+    t.style.setProperty('--my', `${((y + 0.5) * 100).toFixed(1)}%`);
+    t.classList.add('tilting');
+}, { passive: true });
+document.addEventListener('pointerout', e => {
+    const t = e.target.closest && e.target.closest('.tilt, .tilt-hero');
+    if (t && !t.contains(e.relatedTarget)) { resetTilt(t); if (tiltEl === t) tiltEl = null; }
+});
+document.addEventListener('pointerup', () => {
+    if (tiltEl && matchMedia('(pointer: coarse)').matches) { resetTilt(tiltEl); tiltEl = null; }
+});
+
 /* ---------------- Events ---------------- */
 
 document.addEventListener('click', async e => {
@@ -1336,37 +1917,60 @@ document.addEventListener('click', async e => {
     if (!el) return;
     const act = el.dataset.act;
 
-    // Let checkbox clicks inside a card toggle selection without opening the card.
-    if (act === 'toggle-select') {
-        e.stopPropagation();
-        const id = el.dataset.id;
-        if (el.checked) S.list.selected.add(id); else S.list.selected.delete(id);
-        renderListItems();
-        return;
-    }
-
     switch (act) {
         case 'back': back(); break;
         case 'tab': goTab(el.dataset.tab); break;
-        case 'refresh': await loadData(); if (!S.edit) render(); else toast('Data refreshed.'); break;
+        case 'refresh':
+            await loadData();
+            if (!S.edit && view().screen !== 'ASSET_EDITOR') render(); else toast('Data refreshed.');
+            break;
         case 'install': installPWA(); break;
         case 'hide-install': $('#pwa-install-banner').classList.add('hidden'); sessionStorage.setItem('ml.hideInstall', '1'); break;
 
         case 'modal-backdrop': if (e.target === el) closeModal(null); break;
         case 'modal-close': closeModal(el.dataset.value); break;
 
+        case 'lab-sheet': openLabSheet(); break;
+        case 'pick-lab':
+            closeModal(null);
+            if (el.dataset.lab !== S.currentLab) { setCurrentLab(el.dataset.lab); transition('fade', render); }
+            break;
+        case 'sheet-add-lab': closeModal(null); setTimeout(addLab, 230); break;
+        case 'sheet-delete-lab': closeModal(null); setTimeout(deleteLab, 230); break;
         case 'add-lab': addLab(); break;
-        case 'delete-lab': deleteLab(); break;
         case 'open-list':
             if (!S.currentLab) { toast('Please add or select a lab location first.', 'warn'); break; }
             go({ screen: 'LIST', module: el.dataset.module });
             break;
 
-        case 'status-filter': S.list.status = el.dataset.status; S.list.selected.clear(); render(); break;
+        case 'status-filter':
+            S.list.status = el.dataset.status;
+            S.list.selected.clear();
+            S.list.animate = true;
+            document.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c === el));
+            renderListItems();
+            refreshListChrome();
+            break;
+        case 'toggle-selecting':
+            S.list.selecting = !S.list.selecting;
+            S.list.selected.clear();
+            render();
+            break;
+        case 'toggle-select': {
+            const id = el.dataset.id;
+            if (S.list.selected.has(id)) S.list.selected.delete(id); else S.list.selected.add(id);
+            el.classList.toggle('selected', S.list.selected.has(id));
+            const countEl = $('#list-count');
+            if (countEl) countEl.textContent = `${S.list.selected.size} selected`;
+            refreshListChrome();
+            break;
+        }
         case 'select-all': {
             const items = filteredListItems();
-            S.list.selected = el.checked ? new Set(items.map(i => i.id)) : new Set();
+            const all = items.every(i => S.list.selected.has(i.id));
+            S.list.selected = all ? new Set() : new Set(items.map(i => i.id));
             renderListItems();
+            refreshListChrome();
             break;
         }
         case 'bulk-delete': bulkDelete(); break;
@@ -1382,23 +1986,48 @@ document.addEventListener('click', async e => {
         case 'pick-camera': $('#camera-input-img').click(); break;
         case 'pick-gallery': $('#file-input-img').click(); break;
         case 'remove-image':
-            if (S.edit) { S.edit.image = null; S.edit.dirty = true; refreshImageBox(); }
+            if (S.edit) { S.edit.image = null; S.edit.dirty = true; refreshPhoto(); }
             break;
         case 'view-image': {
             const item = S.edit && S.edit.id ? S.items.find(i => i.id === S.edit.id) : null;
             const url = currentImageUrl(item);
-            if (url) openModal(`<img class="full-image" src="${esc(url)}" alt=""><div class="modal-actions"><button class="btn btn-outline" data-act="modal-close">Close</button></div>`);
-            else $('#file-input-img').click();
+            if (url) openModal(`<img class="full-image" src="${esc(url)}" alt=""><div class="sheet-actions"><button class="pill pill-ghost" data-act="modal-close">Close</button></div>`);
             break;
         }
         case 'delete-item': deleteItem(); break;
 
         case 'logout': logout(); break;
-        case 'theme':
+        case 'theme': {
             localStorage.setItem('ml.theme', el.dataset.theme);
-            applyTheme();
-            render();
+            const seg = el.closest('.segmented');
+            seg.style.setProperty('--idx', { system: 0, light: 1, dark: 2 }[el.dataset.theme]);
+            seg.querySelectorAll('button').forEach(b => b.classList.toggle('active', b === el));
+            // Let the thumb slide, then switch colours.
+            setTimeout(() => {
+                if (document.startViewTransition && !REDUCED_MOTION.matches) {
+                    document.documentElement.dataset.nav = 'theme';
+                    const t = document.startViewTransition(applyTheme);
+                    t.ready.catch(() => {});
+                    t.finished.catch(() => {});
+                } else applyTheme();
+            }, 180);
             break;
+        }
+
+        case 'asset-editor':
+            go({ screen: 'ASSET_EDITOR' });
+            if (!S.assetWorkbook) $('#file-input-workbook').click();
+            break;
+        case 'asset-open-file':
+            if (S.assetWorkbook && S.assetWorkbook.edits.size &&
+                !await confirmDialog('Open another workbook?', 'Unsaved edits in the current workbook will be discarded unless you download them first.', { okLabel: 'Open another file', danger: true })) break;
+            $('#file-input-workbook').click();
+            break;
+        case 'asset-select-sheet': selectWorkbookSheet(el.dataset.sheet); break;
+        case 'asset-select-cell': selectWorkbookCell(el); break;
+        case 'asset-apply-cell': commitWorkbookEditorCell(); break;
+        case 'asset-save': await saveAssetWorkbook(); break;
+
         case 'import': startImport(el.dataset.mode); break;
         case 'export': exportAll(); break;
         case 'print': printReport(); break;
@@ -1407,19 +2036,35 @@ document.addEventListener('click', async e => {
     }
 });
 
+document.addEventListener('keydown', e => {
+    if (e.target && e.target.dataset && e.target.dataset.input === 'asset-cell') {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            commitWorkbookEditorCell();
+        } else if (e.key === 'Escape' && S.assetWorkbook) {
+            e.target.value = S.assetWorkbook.selectedInputValue;
+        }
+    }
+    if (e.key === 'Escape' && $('#modal-root').innerHTML) { closeModal(null); return; }
+    // Rows and grid cells are not buttons: make Enter / Space work like a click.
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.item-row[role="button"], .asset-cell')) {
+        e.preventDefault();
+        e.target.click();
+    }
+});
+
 document.addEventListener('input', e => {
     const key = e.target.dataset.input;
     if (!key) return;
-    if (key === 'list-search') { S.list.q = e.target.value; renderListItems(); }
-    if (key === 'global-search') { S.search.q = e.target.value; renderSearchResults(); }
-    if (key === 'log-search') { S.logFilter.q = e.target.value; renderLogItems(); }
+    if (key === 'list-search') { S.list.q = e.target.value; S.list.animate = false; renderListItems(); refreshListChrome(); }
+    if (key === 'global-search') { S.search.q = e.target.value; renderSearchResults(false); }
+    if (key === 'log-search') { S.logFilter.q = e.target.value; renderLogItems(false); }
     if (key === 'code-check') updateCodeWarning();
 });
 
 document.addEventListener('change', e => {
     const key = e.target.dataset.change;
-    if (key === 'lab-switch') { setCurrentLab(e.target.value); render(); }
-    if (key === 'list-sort') { S.list.sort = e.target.value; renderListItems(); }
+    if (key === 'list-sort') { S.list.sort = e.target.value; S.list.animate = true; renderListItems(); }
     if (key === 'log-lab') { S.logFilter.lab = e.target.value; renderLogItems(); }
     if (key === 'log-cat') { S.logFilter.category = e.target.value; renderLogItems(); }
     if (e.target.dataset.field && S.edit) S.edit.dirty = true;
@@ -1434,20 +2079,17 @@ document.addEventListener('submit', e => {
     if (form === 'prompt') closeModal($('#prompt-input').value);
 });
 
-document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && $('#modal-root').innerHTML) closeModal(null);
-});
-
 $('#file-input-img').addEventListener('change', handleImagePicked);
 $('#camera-input-img').addEventListener('change', handleImagePicked);
 $('#file-input-import').addEventListener('change', handleImportFile);
+$('#file-input-workbook').addEventListener('change', handleAssetWorkbookPicked);
 
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 // Keep the dashboard clock ticking and pick up other staff's changes.
 setInterval(() => {
     const clock = $('#clock-display');
-    if (clock) clock.textContent = new Date().toLocaleString();
+    if (clock) clock.textContent = clockText();
     const sync = $('#sync-status');
     if (sync) sync.textContent = `Synced ${timeAgo(S.lastSync)}${S.offline ? ' · offline' : ''}`;
 }, 1000);
@@ -1456,11 +2098,11 @@ async function backgroundSync() {
     if (!S.me || document.hidden || S.syncing) return;
     if (Date.now() - S.lastSync < AUTO_SYNC_MS) return;
     await loadData({ silent: true });
-    // Never redraw a form the user is typing in, or a list they are selecting from.
+    // Never redraw a form the user is typing in, an open sheet, or a list they are selecting from.
+    if (modalResolve) return;
     const v = view();
-    if (v.screen === 'HOME' || v.screen === 'MORE' || (v.screen === 'LIST' && !S.list.selected.size)) {
-        if (v.screen === 'LIST') renderListItems(); else render();
-    }
+    if (v.screen === 'HOME' || v.screen === 'MORE') render();
+    else if (v.screen === 'LIST' && !S.list.selecting) renderListItems();
 }
 setInterval(backgroundSync, 15_000);
 document.addEventListener('visibilitychange', backgroundSync);
@@ -1490,7 +2132,7 @@ if ('serviceWorker' in navigator) {
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (!hadController || reloaded) return;
-        if (S.edit && S.edit.dirty) return; // do not lose a form being filled in
+        if ((S.edit && S.edit.dirty) || (S.assetWorkbook && S.assetWorkbook.edits.size)) return; // keep unsaved work
         reloaded = true;
         location.reload();
     });
@@ -1501,9 +2143,8 @@ if ('serviceWorker' in navigator) {
 async function startApp() {
     S.stack = [{ screen: 'HOME' }];
     history.replaceState({ d: 1 }, '');
-    $('#app-content').innerHTML = '<div class="loading-screen"><div class="spinner"></div><p>Loading inventory…</p></div>';
     await loadData();
-    render();
+    transition('fade', render);
 }
 
 (async function boot() {
@@ -1521,8 +2162,7 @@ async function startApp() {
             render();
             return;
         }
-        if (e.status !== 401) renderLogin(e.network ? 'No internet connection.' : e.message);
-        else renderLogin();
+        renderLogin(e.status === 401 ? '' : e.network ? 'No internet connection.' : e.message);
         return;
     }
     await startApp();
