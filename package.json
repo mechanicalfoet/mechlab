@@ -7,7 +7,11 @@
     "dev": "wrangler pages dev",
     "db:migrate:local": "wrangler d1 migrations apply mechlab-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply mechlab-db --remote",
-    "icons": "node scripts/make-icons.mjs"
+    "icons": "node scripts/make-icons.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "jszip": "3.10.1"
   },
   "devDependencies": {
     "wrangler": "^4.170.0"

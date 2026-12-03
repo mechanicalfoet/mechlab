@@ -67,3 +67,13 @@ More → Import accepts `.xlsx`, `.xls` and `.csv`:
 - TAR UMT asset stock lists: one sheet per room code (e.g. `N101A`), with a
   *Description of Stock Items* header row.
 - CSV rows: `location, category, code, name, extra`.
+
+## Editing an original asset workbook
+
+Use **More → Data Management → Edit Asset Stocklist (.xlsx)** to edit cells in an existing
+workbook and download a separate copy. The editor runs in the browser; it does not upload the
+workbook to the API or save it in D1. It edits values only within each worksheet's existing range,
+so rows and columns are not inserted or removed. The original worksheet layout, styles, formulas,
+images and comments are retained. Excel recalculates formulas when the downloaded workbook is
+opened. Shared-formula anchor cells must remain formulas; replace them with another formula
+starting with `=`, rather than a fixed value.
